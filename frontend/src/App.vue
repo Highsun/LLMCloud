@@ -37,8 +37,10 @@ const pages = [
   { id: "guide", label: "使用指南", icon: "book", component: GuidePanel },
 ];
 const current = ref("overview");
-const sidebarOpen = ref(false);
+const navOpen = ref(false);
 const main = ref(null);
+const mobileMenu = ref(null);
+const nav = ref(null);
 const accountPage = { id: "account", label: "用户中心" };
 const displayName = computed(() => props.account?.display_name || props.account?.username);
 const avatar = computed(() => Array.from(displayName.value || "研")[0].toUpperCase());
@@ -47,11 +49,13 @@ const page = computed(
     ? accountPage
     : pages.find((item) => item.id === current.value) || pages[0],
 );
+const connectionLabel = computed(() => workspace.health ? "API 在线" : workspace.checking ? "连接中" : "API 未连接");
+
 function navigate(focus = true) {
   const hash = window.location.hash.slice(1);
   const isAccount = hash === accountPage.id && props.account;
   current.value = isAccount || pages.some((item) => item.id === hash) ? hash : "overview";
-  sidebarOpen.value = false;
+  navOpen.value = false;
   document.title = `${page.value.label} · LLMCloud`;
   if (focus)
     nextTick(() => {
@@ -62,6 +66,16 @@ function navigate(focus = true) {
 function hashChanged() {
   navigate();
 }
+async function toggleNavigation() {
+  navOpen.value = !navOpen.value;
+  await nextTick();
+  if (navOpen.value) {
+    const target = nav.value?.querySelector('[aria-current="page"]') || nav.value?.querySelector('a');
+    target?.focus({ preventScroll: true });
+  } else {
+    mobileMenu.value?.focus();
+  }
+}
 onMounted(() => {
   navigate(false);
   window.addEventListener("hashchange", hashChanged);
@@ -71,172 +85,85 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", hashChanged));
 </script>
 
 <template>
-  <a class="skip-link" href="#workspace-main" @click.prevent="main?.focus()"
-    >跳转到主要内容</a
-  >
-  <div class="app-shell">
-    <div
-      v-if="sidebarOpen"
-      class="sidebar-backdrop"
-      @click="sidebarOpen = false"
-    />
-    <aside
-      id="main-navigation"
-      class="sidebar"
-      :class="{ 'is-open': sidebarOpen }"
-    >
-      <a class="brand" href="#overview" aria-label="LLMCloud 首页"
-        ><span class="brand-symbol"><AppIcon name="cloud" size="25" /></span
-        ><span>LLMCloud<small>模型微调工作台</small></span></a
-      >
-      <div class="workspace-switch">
-        <span class="workspace-avatar">{{ account ? avatar : "L" }}</span>
-        <div><strong>{{ displayName || '个人工作空间' }}</strong><small>{{ account ? '账户数据独立保存' : '单用户 · 实验环境' }}</small></div>
-        <span class="workspace-tag">MVP</span>
+  <a class="skip-link" href="#workspace-main" @click.prevent="main?.focus()">跳转到主要内容</a>
+  <div class="app-shell" @keydown.esc="navOpen && toggleNavigation()">
+    <div v-if="navOpen" class="nav-backdrop" @click="toggleNavigation" aria-hidden="true" />
+    <header class="topbar">
+      <div class="topbar-brand">
+        <button ref="mobileMenu" class="icon-button mobile-menu" aria-label="切换导航菜单"
+          aria-controls="main-navigation" :aria-expanded="navOpen" @click="toggleNavigation">
+          <AppIcon :name="navOpen ? 'close' : 'menu'" size="19" />
+        </button>
+        <a class="brand" href="#overview" aria-label="LLMCloud 首页"
+          @click="current === 'overview' && navOpen && toggleNavigation()">
+          <span class="brand-symbol"><AppIcon name="cloud" size="19" /></span>
+          <span>LLMCloud</span>
+        </a>
       </div>
-      <div class="nav-label">工作空间</div>
-      <nav aria-label="主导航">
-        <a
-          v-for="item in pages.slice(0, 5)"
-          :key="item.id"
-          :href="`#${item.id}`"
-          :class="{ active: current === item.id }"
-          :aria-current="current === item.id ? 'page' : undefined"
-          ><AppIcon :name="item.icon" size="19" /><span>{{ item.label }}</span
-          ><span
-            v-if="item.id === 'tasks' && workspace.tasks?.total"
-            class="nav-count"
-            >{{ workspace.tasks.total }}</span
-          ></a
-        >
-        <a
-          v-if="account"
-          href="#account"
-          :class="{ active: current === 'account' }"
-          :aria-current="current === 'account' ? 'page' : undefined"
-        ><AppIcon name="user" size="19" /><span>用户中心</span></a>
-      </nav>
-      <div class="nav-label resource-nav-label">支持与资源</div>
-      <nav aria-label="资源导航">
-        <a
-          href="#guide"
-          :class="{ active: current === 'guide' }"
-          :aria-current="current === 'guide' ? 'page' : undefined"
-          ><AppIcon name="book" size="19" />使用指南</a
-        ><a
-          href="https://github.com/Highsun/LLMCloud"
-          target="_blank"
-          rel="noopener noreferrer"
-          ><AppIcon name="external" size="19" />项目仓库<AppIcon
-            class="nav-external"
-            name="external"
-            size="12"
-        /></a>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="environment-card">
-          <div>
-            <span
-              class="status-dot"
-              :class="workspace.health ? 'green' : 'muted-dot'"
-            /><strong>{{
-              workspace.health
-                ? "API 已连接"
-                : workspace.checking
-                  ? "正在连接服务"
-                  : "API 未连接"
-            }}</strong>
-          </div>
-          <p>Qwen2.5 · LoRA<br />单 GPU 串行训练</p>
-          <span>本地开发环境</span>
-        </div>
-        <div class="sidebar-footer">
-          <span class="user-avatar">研</span>
-          <div>
-            <strong>研究工作空间</strong><small>云计算技术及应用</small>
-          </div>
-          <span class="version">v0.1</span>
+      <div class="topbar-actions">
+        <button class="connection-control" :disabled="workspace.checking"
+          aria-label="刷新服务状态" :aria-description="connectionLabel" :title="`${connectionLabel} · 刷新服务状态`"
+          @click="refreshWorkspace">
+          <span class="status-dot" :class="workspace.health ? 'green' : 'muted-dot'" aria-hidden="true" />
+          <span class="connection-control-label">{{ connectionLabel }}</span>
+          <AppIcon name="refresh" size="13" :class="{ spinning: workspace.checking }" />
+        </button>
+        <div v-if="account" class="auth-account">
+          <a href="#account" class="profile-link" aria-label="打开用户中心"
+            :aria-current="current === 'account' ? 'page' : undefined"
+            @click="current === 'account' && navOpen && toggleNavigation()">
+            <span class="user-avatar">{{ avatar }}</span>
+            <span class="profile-name">
+              <strong>{{ displayName }}</strong>
+              <small v-if="displayName !== account.username">{{ account.username }}</small>
+            </span>
+          </a>
+          <slot name="account-actions" />
         </div>
       </div>
-    </aside>
-    <div class="workspace-body">
-      <header class="topbar">
-        <div class="breadcrumbs">
-          <button
-            class="icon-button mobile-menu"
-            aria-label="切换导航菜单"
-            aria-controls="main-navigation"
-            :aria-expanded="sidebarOpen"
-            @click="sidebarOpen = !sidebarOpen"
-          >
-            <AppIcon name="menu" /></button
-          ><span class="breadcrumb-home">工作空间</span
-          ><AppIcon name="chevron" size="13" /><strong>{{ page.label }}</strong>
+    </header>
+    <div class="app-layout">
+      <nav id="main-navigation" ref="nav" class="workspace-nav" :class="{ 'is-open': navOpen }" aria-label="主导航">
+        <div class="nav-group">
+          <p class="nav-label">工作区</p>
+          <a v-for="item in pages.slice(0, 5)" :key="item.id" :href="`#${item.id}`"
+            :aria-current="current === item.id ? 'page' : undefined"
+            @click="current === item.id && navOpen && toggleNavigation()">
+            <AppIcon :name="item.icon" size="17" /><span>{{ item.label }}</span>
+          </a>
         </div>
-        <div class="topbar-actions">
-          <span class="environment-badge"
-            ><span
-              class="status-dot"
-              :class="workspace.health ? 'green' : 'muted-dot'"
-            />{{
-              workspace.health
-                ? "API 在线"
-                : workspace.checking
-                  ? "连接中"
-                  : "本地工作台"
-            }}</span
-          ><button
-            class="icon-button"
-            :disabled="workspace.checking"
-            aria-label="刷新服务状态"
-            title="刷新服务状态"
-            @click="refreshWorkspace"
-          >
-            <AppIcon
-              name="refresh"
-              size="17"
-              :class="{ spinning: workspace.checking }"
-            /></button
-          ><span class="topbar-divider" />
-          <a v-if="account" href="#account" class="user-avatar small" aria-label="打开用户中心">{{ avatar }}</a>
-          <span v-else class="user-avatar small">研</span>
+        <div class="nav-group">
+          <p class="nav-label">偏好与帮助</p>
+          <a v-if="account" href="#account" :aria-current="current === 'account' ? 'page' : undefined"
+            @click="current === 'account' && navOpen && toggleNavigation()">
+            <AppIcon name="user" size="17" />用户中心
+          </a>
+          <a href="#guide" :aria-current="current === 'guide' ? 'page' : undefined"
+            @click="current === 'guide' && navOpen && toggleNavigation()">
+            <AppIcon name="book" size="17" />使用指南
+          </a>
+          <a href="https://github.com/Highsun/LLMCloud" target="_blank" rel="noopener noreferrer">
+            <AppIcon name="external" size="17" />项目仓库
+          </a>
         </div>
-      </header>
+      </nav>
       <main id="workspace-main" ref="main" tabindex="-1" class="main-content">
-        <div
-          v-if="!workspace.health && !workspace.checking && workspace.checkedAt"
-          class="connection-banner"
-          role="status"
-        >
-          <AppIcon name="info" size="17" /><span
-            >后端尚未连接，仍可浏览工作台、准备数据和配置参数。</span
-          ><button class="text-button" @click="refreshWorkspace">
-            重新连接<AppIcon name="arrow" size="14" />
-          </button>
+        <div v-if="!workspace.health && !workspace.checking && workspace.checkedAt"
+          class="connection-banner" role="status">
+          <AppIcon name="info" size="17" /><span>后端尚未连接，仍可浏览工作台、准备数据和配置参数。</span>
+          <button class="text-button" @click="refreshWorkspace">重新连接<AppIcon name="arrow" size="14" /></button>
         </div>
-        <div
-          v-if="workspace.health && workspace.discoveryError && !workspace.checking"
-          class="connection-banner"
-          role="status"
-        >
+        <div v-if="workspace.health && workspace.discoveryError && !workspace.checking"
+          class="connection-banner" role="status">
           <AppIcon name="info" size="17" />
           <span>服务能力检查未完成，上传与提交暂不可用。</span>
           <button class="text-button" @click="refreshWorkspace">刷新重试</button>
         </div>
         <KeepAlive :include="['DatasetPanel', 'TrainingPanel', 'InferencePanel']">
-          <AccountPanel v-if="page.id === 'account'" :account="account" @updated="emit('account-updated', $event)" />
-          <component v-else :is="page.component" />
+          <component v-if="page.id !== 'account'" :is="page.component" :key="page.id" />
         </KeepAlive>
-        <footer class="page-footer">
-          <span
-            >LLMCloud
-            <span class="footer-dot">·</span> 让模型微调成为一项云服务</span
-          ><span>{{
-            workspace.checkedAt
-              ? `上次服务检查 ${formatDate(workspace.checkedAt)}`
-              : "Vue3 · FastAPI · LoRA"
-          }}</span>
-        </footer>
+        <AccountPanel v-if="page.id === 'account'" :account="account" @updated="emit('account-updated', $event)" />
+        <footer v-if="workspace.checkedAt" class="page-footer">上次服务检查 {{ formatDate(workspace.checkedAt) }}</footer>
       </main>
     </div>
   </div>

@@ -16,8 +16,8 @@ const valid = computed(() =>
 );
 const series = computed(() =>
   [
-    { kind: "train", label: "训练 Loss", color: "#138d79" },
-    { kind: "eval", label: "验证 Loss", color: "#7862b3" },
+    { kind: "train", label: "训练 Loss", color: "#466782" },
+    { kind: "eval", label: "验证 Loss", color: "#9c513b" },
   ]
     .map((entry) => ({
       ...entry,
@@ -82,7 +82,7 @@ const ticks = computed(() =>
           x2="670"
           :y1="y(tick)"
           :y2="y(tick)"
-          stroke="#e8edf1"
+          stroke="#e8e4de"
           stroke-dasharray="4 4"
         />
         <text x="45" :y="y(tick) + 4" text-anchor="end">

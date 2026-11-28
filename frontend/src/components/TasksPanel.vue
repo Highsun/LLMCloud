@@ -148,9 +148,8 @@ onBeforeUnmount(() => {
 <template>
   <div class="page-heading">
     <div>
-      <div class="eyebrow">TRAINING MONITOR</div>
       <h1>训练任务</h1>
-      <p>从排队到交付，追踪每一次训练的真实进展。</p>
+      <p>查看任务状态、Loss 和运行日志，下载已完成的 Adapter。</p>
     </div>
     <a class="button primary" href="#training"
       ><AppIcon name="plus" />新建微调</a

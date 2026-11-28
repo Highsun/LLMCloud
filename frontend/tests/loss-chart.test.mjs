@@ -37,8 +37,8 @@ test("相同 step 的 train/eval 独立连线、图例及提示，不互相覆�
   assert.equal(circles(train).length, 2);
   assert.equal(circles(evaluation).length, 2);
   assert.equal((html.match(/<polyline\b/g) ?? []).length, 2);
-  assert.match(train, /stroke="#138d79"/);
-  assert.match(evaluation, /stroke="#7862b3"/);
+  assert.match(train, /stroke="#466782"/);
+  assert.match(evaluation, /stroke="#9c513b"/);
   assert.match(evaluation, /stroke-dasharray="6 4"/);
   assert.match(train, /训练 Loss · Step 1 · Loss 1.8/);
   assert.match(evaluation, /验证 Loss · Step 1 · Loss 2.1/);
@@ -100,7 +100,7 @@ test("同 step 同 Loss 的两种点均保留，可用实心与空心标识辨�
   ]);
   assert.equal(circles(html).length, 2);
   assert.deepEqual(coordinates(group(html, "train")), coordinates(group(html, "eval")));
-  assert.match(group(html, "train"), /r="3.5"[^>]*fill="#138d79"/);
+  assert.match(group(html, "train"), /r="3.5"[^>]*fill="#466782"/);
   assert.match(group(html, "eval"), /r="5"[^>]*fill="none"/);
   assert.doesNotMatch(html, /<polyline|NaN|Infinity/);
 });

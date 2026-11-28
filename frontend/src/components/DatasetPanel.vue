@@ -22,6 +22,7 @@ const progress = ref(null);
 const error = ref(null);
 const success = ref("");
 const selected = ref(null);
+const uploadTarget = ref(null);
 const detailLoading = ref(false);
 const detailError = ref(null);
 const detailDialog = ref(null);
@@ -51,6 +52,10 @@ function selectFiles(files) {
     return;
   }
   file.value = candidate;
+}
+function openUploadPicker() {
+  uploadTarget.value?.focus();
+  fileInput.value?.click();
 }
 function drop(event) {
   dragOver.value = false;
@@ -144,134 +149,19 @@ onDeactivated(closeDetail);
 <template>
   <div class="page-heading">
     <div>
-      <div class="eyebrow">DATA MANAGEMENT</div>
       <h1>数据集</h1>
-      <p>管理微调的起点，让每一次训练都有据可循。</p>
+      <p>上传和校验 JSONL 指令数据，查看已保存的数据集。</p>
     </div>
-    <button
-      class="button secondary"
-      :disabled="workspace.checking || workspace.datasetLoading"
-      @click="refreshWorkspace"
-    >
-      <AppIcon
-        name="refresh"
-        :class="{ spinning: workspace.checking }"
-      />刷新数据
-    </button>
+    <div class="page-heading-actions">
+      <button class="button secondary" :disabled="workspace.checking || workspace.datasetLoading" @click="refreshWorkspace">
+        <AppIcon name="refresh" size="16" :class="{ spinning: workspace.checking }" />刷新数据
+      </button>
+      <button class="button primary" :disabled="uploading" @click="openUploadPicker">
+        <AppIcon name="upload" size="16" />上传文件
+      </button>
+    </div>
   </div>
   <div class="dataset-layout">
-    <section class="panel upload-panel">
-      <div class="section-heading">
-        <h2><AppIcon name="upload" />上传数据集</h2>
-        <span class="badge neutral">JSONL</span>
-      </div>
-      <p class="muted">上传 UTF-8 编码的指令数据，校验通过后即可用于训练。</p>
-      <form @submit.prevent="upload">
-        <input
-          id="dataset-file"
-          ref="fileInput"
-          class="visually-hidden"
-          type="file"
-          accept=".jsonl"
-          :disabled="uploading"
-          @change="selectFiles($event.target.files)"
-        />
-        <label
-          for="dataset-file"
-          class="dropzone"
-          :class="{ dragging: dragOver, 'has-file': file }"
-          tabindex="0"
-          @keydown.enter.prevent="fileInput.click()"
-          @keydown.space.prevent="fileInput.click()"
-          @dragover.prevent="dragOver = !uploading"
-          @dragleave.prevent="dragOver = false"
-          @drop.prevent="drop"
-        >
-          <span class="upload-symbol"
-            ><AppIcon :name="file ? 'file' : 'upload'" size="28"
-          /></span>
-          <strong>{{ file ? file.name : "点击选择，或拖拽文件到这里" }}</strong>
-          <span>{{
-            file ? formatBytes(file.size) : "仅支持 .jsonl · 最大 50 MiB"
-          }}</span>
-          <span class="file-action"
-            >{{ file ? "更换文件" : "选择文件" }}
-            <AppIcon name="arrow" size="14"
-          /></span>
-        </label>
-        <label class="field-label" for="dataset-name"
-          >数据集名称 <span>可选</span></label
-        >
-        <input
-          id="dataset-name"
-          v-model="name"
-          :disabled="uploading"
-          placeholder="留空时使用原始文件名"
-          autocomplete="off"
-        />
-        <div v-if="uploading" class="upload-progress" role="status">
-          <div class="flex-between">
-            <span>{{
-              progress === 100 ? "传输完成，正在等待服务端校验…" : "文件传输中…"
-            }}</span
-            ><span>{{ progress === null ? "传输中" : `${progress}%` }}</span>
-          </div>
-          <progress
-            :value="progress === null ? undefined : progress"
-            max="100"
-            aria-label="文件传输进度"
-          /><button
-            class="text-button"
-            type="button"
-            @click="controller?.abort()"
-          >
-            取消上传
-          </button>
-        </div>
-        <ErrorNotice :error="error" />
-        <div v-if="success" class="notice success-notice" role="status">
-          <AppIcon name="check" /><span>{{ success }}</span>
-        </div>
-        <button
-          class="button primary full-width"
-          type="submit"
-          :disabled="!file || uploading || !canUpload"
-        >
-          <AppIcon name="upload" />{{
-            uploading ? "上传处理中…" : "上传并校验"
-          }}
-        </button>
-        <p v-if="!canUpload" class="field-help">
-          {{
-            workspace.checking
-              ? "正在检查上传服务…"
-              : "上传服务尚未就绪。你可以先选择文件，服务接入后刷新即可上传。"
-          }}
-        </p>
-        <p v-else class="field-help">
-          服务端将完成格式校验；传输达到 100% 后仍需等待确认。
-        </p>
-      </form>
-      <div class="format-guide">
-        <div class="flex-between">
-          <h3>数据格式</h3>
-          <button class="text-button" @click="sample">
-            <AppIcon name="download" size="14" />下载格式样例
-          </button>
-        </div>
-        <pre>
-{
-  "instruction": "什么是云计算？",
-  "input": "",
-  "output": "通过网络按需提供计算资源。"
-}</pre
-        >
-        <small
-          >每行一个完整 JSON 对象。instruction、output 必填，input
-          可省略。上方缩进仅为阅读展示。</small
-        >
-      </div>
-    </section>
     <section class="panel dataset-library">
       <div class="section-heading">
         <h2>
@@ -391,6 +281,119 @@ onDeactivated(closeDetail);
         <p>
           上传后数据不可变。内容调整时请上传新版本，以保留每次实验的输入记录。
         </p>
+      </div>
+    </section>
+    <section class="panel upload-panel">
+      <div class="section-heading">
+        <h2><AppIcon name="upload" />上传数据集</h2>
+        <span class="badge neutral">JSONL</span>
+      </div>
+      <p class="muted">上传 UTF-8 编码的指令数据，校验通过后即可用于训练。</p>
+      <form @submit.prevent="upload">
+        <input
+          id="dataset-file"
+          ref="fileInput"
+          class="visually-hidden"
+          type="file"
+          accept=".jsonl"
+          :disabled="uploading"
+          @change="selectFiles($event.target.files)"
+        />
+        <label
+          ref="uploadTarget"
+          for="dataset-file"
+          class="dropzone"
+          :class="{ dragging: dragOver, 'has-file': file }"
+          tabindex="0"
+          @keydown.enter.prevent="fileInput.click()"
+          @keydown.space.prevent="fileInput.click()"
+          @dragover.prevent="dragOver = !uploading"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="drop"
+        >
+          <span class="upload-symbol"
+            ><AppIcon :name="file ? 'file' : 'upload'" size="28"
+          /></span>
+          <strong>{{ file ? file.name : "点击选择，或拖拽文件到这里" }}</strong>
+          <span>{{
+            file ? formatBytes(file.size) : "仅支持 .jsonl · 最大 50 MiB"
+          }}</span>
+          <span class="file-action"
+            >{{ file ? "更换文件" : "选择文件" }}
+            <AppIcon name="arrow" size="14"
+          /></span>
+        </label>
+        <label class="field-label" for="dataset-name"
+          >数据集名称 <span>可选</span></label
+        >
+        <input
+          id="dataset-name"
+          v-model="name"
+          :disabled="uploading"
+          placeholder="留空时使用原始文件名"
+          autocomplete="off"
+        />
+        <div v-if="uploading" class="upload-progress" role="status">
+          <div class="flex-between">
+            <span>{{
+              progress === 100 ? "传输完成，正在等待服务端校验…" : "文件传输中…"
+            }}</span
+            ><span>{{ progress === null ? "传输中" : `${progress}%` }}</span>
+          </div>
+          <progress
+            :value="progress === null ? undefined : progress"
+            max="100"
+            aria-label="文件传输进度"
+          /><button
+            class="text-button"
+            type="button"
+            @click="controller?.abort()"
+          >
+            取消上传
+          </button>
+        </div>
+        <ErrorNotice :error="error" />
+        <div v-if="success" class="notice success-notice" role="status">
+          <AppIcon name="check" /><span>{{ success }}</span>
+        </div>
+        <button
+          class="button primary full-width"
+          type="submit"
+          :disabled="!file || uploading || !canUpload"
+        >
+          <AppIcon name="upload" />{{
+            uploading ? "上传处理中…" : "上传并校验"
+          }}
+        </button>
+        <p v-if="!canUpload" class="field-help">
+          {{
+            workspace.checking
+              ? "正在检查上传服务…"
+              : "上传服务尚未就绪。你可以先选择文件，服务接入后刷新即可上传。"
+          }}
+        </p>
+        <p v-else class="field-help">
+          服务端将完成格式校验；传输达到 100% 后仍需等待确认。
+        </p>
+      </form>
+      <div class="format-guide">
+        <button class="text-button" type="button" @click="sample">
+          <AppIcon name="download" size="14" />下载格式样例
+        </button>
+        <details>
+          <summary>查看 JSONL 格式</summary>
+          <pre>
+  {
+    "instruction": "什么是云计算？",
+    "input": "",
+    "output": "通过网络按需提供计算资源。"
+  }</pre
+          >
+          <small
+            >每行一个完整 JSON 对象。instruction、output 必填，input
+            可省略。上方缩进仅为阅读展示。</small
+          >
+        </details>
       </div>
     </section>
   </div>

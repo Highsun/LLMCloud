@@ -55,7 +55,7 @@ test("mock compare draft renders both answers, metadata and narrow layout", asyn
   await expect(page.getByText(`revision ${fixture.response.model_revision}`)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("mock-compare-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+  await expect(page.getByRole("navigation", { name: "主导航", includeHidden: true })).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath("mock-compare-mobile.png"), fullPage: true });
 });

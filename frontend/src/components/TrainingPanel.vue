@@ -76,9 +76,8 @@ async function submit() {
 <template>
   <div class="page-heading">
     <div>
-      <div class="eyebrow">NEW EXPERIMENT</div>
       <h1>配置微调</h1>
-      <p>从一组可靠的参数开始，训练属于你的领域模型。</p>
+      <p>选择数据集，设置 LoRA 参数后提交训练。</p>
     </div>
     <span class="badge blue"
       ><AppIcon name="layers" size="14" />LoRA · 参数高效微调</span
@@ -225,7 +224,6 @@ async function submit() {
     </div>
     <aside class="stack">
       <section class="panel summary-panel">
-        <span class="eyebrow">EXPERIMENT SUMMARY</span>
         <h2>实验摘要</h2>
         <div class="model-mark">Q<span>0.5B</span></div>
         <h3>Qwen2.5 Instruct</h3>

@@ -34,11 +34,9 @@ const guides = [
 <template>
   <div class="page-heading">
     <div>
-      <div class="eyebrow">GETTING STARTED</div>
       <h1>使用指南</h1>
-      <p>让每一次微调都可观察、可交付、可复现。</p>
+      <p>准备数据、训练、验证和复现实验的操作说明。</p>
     </div>
-    <span class="badge green">单用户实验工作台</span>
   </div>
   <div class="guide-layout">
     <div class="stack">

@@ -189,13 +189,26 @@ test("离线失败有明确提示，恢复网络后可以刷新", async ({ page,
 
 test("移动端导航、上传和详情保持可用，没有页面横向溢出", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "切换导航菜单" }).click();
+  const menu = page.getByRole("button", { name: "切换导航菜单" });
+  await menu.click();
+  await expect(page.getByRole("link", { name: "数据集", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.click();
   await page.getByRole("link", { name: "工作台总览", exact: true }).click();
   await expect(page.getByRole("heading", { name: "工作台总览", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "切换导航菜单" }).click();
   await page.getByRole("link", { name: "数据集", exact: true }).click();
   const name = `移动端-${randomUUID()}`;
-  expect((await upload(page, name)).status()).toBe(201);
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传文件", exact: true }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles(inputFile());
+  await page.getByLabel("数据集名称").fill(name);
+  const uploaded = page.waitForResponse(isUpload);
+  await uploadButton(page).click();
+  expect((await uploaded).status()).toBe(201);
   await expect(row(page, name)).toBeVisible();
   await row(page, name).getByRole("button", { name: "详情" }).click();
   const dialog = page.getByRole("dialog", { name: "数据集详情" });

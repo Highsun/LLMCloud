@@ -92,7 +92,7 @@ async function save() {
   font: inherit;
 }
 .account-field input[readonly] {
-  background: #f4f7f6;
+  background: var(--surface-tint);
 }
 .account-actions {
   display: flex;

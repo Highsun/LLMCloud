@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 
 test("real account registration, refresh, logout, isolation and narrow login", async ({ page }) => {
+  const scriptErrors = [];
+  page.on("pageerror", error => scriptErrors.push(error.message));
   const suffix = Date.now().toString(36);
   const alice = `alice_${suffix}`, bob = `bob_${suffix}`;
   const password = "separate-test-password-2026";
@@ -27,6 +29,14 @@ test("real account registration, refresh, logout, isolation and narrow login", a
   await expect(page.locator(".auth-account")).toContainText(alice);
   const aliceList = await page.evaluate(() => fetch("/api/v1/datasets").then(r => r.json()));
   expect(aliceList.total).toBe(1);
+  await page.goto("/#datasets");
+  await page.getByLabel("数据集名称").fill("保留的上传草稿");
+  for (const [route, title] of [["training", "配置微调"], ["inference", "推理实验室"], ["account", "用户中心"]]) {
+    await page.goto("/#" + route);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  }
+  await page.goto("/#datasets");
+  await expect(page.getByLabel("数据集名称")).toHaveValue("保留的上传草稿");
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(page.getByRole("heading", { name: "登录工作空间" })).toBeVisible();
   await register(bob);
@@ -48,4 +58,5 @@ test("real account registration, refresh, logout, isolation and narrow login", a
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.locator(".auth-account")).toContainText(alice);
   expect((await page.evaluate(() => fetch("/api/v1/datasets").then(r => r.json()))).total).toBe(1);
+  expect(scriptErrors).toEqual([]);
 });
