@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from trainer.contracts import TrainingError
 from trainer.model_cache import (
-    MODEL_ID, REPO_FOLDER, REQUIRED_FILES, prepare_model_cache, resolve_model_paths,
+    MODEL_ID, REPO_FOLDER, REQUIRED_FILES, SECOND_MODEL_ID, WEIGHT_INDEX, prepare_model_cache, resolve_model_paths,
     verify_model_cache,
 )
 
@@ -90,6 +90,32 @@ class ModelCacheTests(unittest.TestCase):
         self.assertEqual(cached.summary()["status"], "cache_verified")
         self.assertTrue(self.metadata.is_file())
         self.assertNotIn(str(self.root), self.metadata.read_text())
+
+    def test_second_model_shard_index_and_revision_are_verified_offline(self):
+        repository = SECOND_MODEL_ID.replace("/", "--")
+        self.snapshot = self.cache / f"models--{repository}" / "snapshots" / REVISION
+        shards = ("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors")
+        contents = {name: data for name, data in self.contents.items() if name != "model.safetensors"}
+        contents.update({name: name.encode() for name in shards})
+        contents[WEIGHT_INDEX] = json.dumps({"weight_map": {"weight.a": shards[0], "weight.b": shards[1]}}).encode()
+        siblings = [SimpleNamespace(rfilename=name, size=len(data),
+            blob_id=hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest(), lfs=None)
+            for name, data in contents.items()]
+
+        def download(*args, **kwargs):
+            self.snapshot.mkdir(parents=True, exist_ok=True)
+            for name, data in contents.items():
+                (self.snapshot / name).write_bytes(data)
+            return str(self.snapshot)
+
+        self.api.model_info.return_value.siblings = siblings
+        with patch("trainer.model_cache._hub", return_value=(self.api, download)):
+            prepared = prepare_model_cache(self.cache, REVISION, model_id=SECOND_MODEL_ID)
+        self.assertEqual(prepared.manifest.base_model, SECOND_MODEL_ID)
+        self.assertEqual(verify_model_cache(self.cache, REVISION, model_id=SECOND_MODEL_ID), prepared)
+        self.assert_code("MODEL_NOT_CACHED", lambda: verify_model_cache(self.cache, REVISION))
+        (self.snapshot / shards[1]).unlink()
+        self.assert_code("MODEL_NOT_CACHED", lambda: verify_model_cache(self.cache, REVISION, model_id=SECOND_MODEL_ID))
 
     def test_offline_verification_uses_no_hub_and_writes_nothing(self):
         cached = self.prepare()

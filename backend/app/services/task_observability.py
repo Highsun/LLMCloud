@@ -48,8 +48,8 @@ def _ordered(previous, event):
 
 
 class TaskObservabilityService:
-    def __init__(self, settings, repository):
-        self.settings, self.repository = settings, repository
+    def __init__(self, settings, repository, remote_storage=None):
+        self.settings, self.repository, self.remote_storage = settings, repository, remote_storage
         # Logs have no client cursor. Remember observed files within a bounded
         # process-local LRU; SQL progress remains the durable evidence of output.
         self._seen_logs = OrderedDict()
@@ -73,11 +73,20 @@ class TaskObservabilityService:
             raise DatasetServiceError(ApiErrorCode.TASK_NOT_FOUND, "训练任务不存在。", 404)
         return task
 
+    def source(self, task, kind):
+        staged = self.remote_storage.stream_ref(task, kind) if self.remote_storage is not None else None
+        if staged is not None:
+            return staged
+        if kind == "metrics":
+            return self.settings.data_dir, ("outputs", str(task.id), "metrics.jsonl"), None
+        return self.settings.log_dir, ("tasks", f"{task.id}.log"), None
+
     def metrics(self, task_id, query):
         task = self._task(task_id)  # release the short SQL read before file access
         try:
-            with open_task_file(self.settings.data_dir, ("outputs", str(task.id), "metrics.jsonl")) as source:
-                page = self._metrics(source, task, query)
+            root, parts, confirmed = self.source(task, "metrics")
+            with open_task_file(root, parts) as source:
+                page = self._metrics(source, task, query, confirmed)
             return page
         except TaskFileMissing:
             if query.source_id is not None or query.cursor:
@@ -91,8 +100,9 @@ class TaskObservabilityService:
         except OSError:
             raise failure("METRICS_UNAVAILABLE") from None
 
-    def _metrics(self, source, task, query):
-        size, cursor = source.info.st_size, query.cursor
+    def _metrics(self, source, task, query, confirmed=None):
+        size = source.info.st_size if confirmed is None else min(source.info.st_size, confirmed)
+        cursor = query.cursor
         identity = hashlib.sha256(f"{task.id}:{source.info.st_dev}:{source.info.st_ino}".encode()).hexdigest()
         if (size > MAX_SAFE_INTEGER or cursor > size
                 or (query.source_id is not None and query.source_id != identity)):
@@ -144,9 +154,10 @@ class TaskObservabilityService:
     def logs(self, task_id, query):
         task = self._task(task_id)
         try:
-            with open_task_file(self.settings.log_dir, ("tasks", f"{task.id}.log")) as source:
+            root, parts, confirmed = self.source(task, "log")
+            with open_task_file(root, parts) as source:
                 self._seen(task.id, mark=True)
-                size = source.info.st_size
+                size = source.info.st_size if confirmed is None else min(source.info.st_size, confirmed)
                 start = max(0, size - MAX_LOG_READ_BYTES)
                 raw = source.read(size - start, start)
                 partial = bool(size and not raw.endswith(b"\n"))

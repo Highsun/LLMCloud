@@ -4,11 +4,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, UUID4, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from backend.app.core.task_contract import DEFAULT_MODEL_REVISION
-from trainer.contracts import PositiveInt, Revision
+from trainer.contracts import PositiveInt, Revision, Sha256
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -36,6 +36,44 @@ class Settings(BaseSettings):
     auth_enabled: bool = False
     auth_cookie_secure: bool = False
     auth_session_seconds: int = Field(default=43200, ge=300, le=604800)
+
+    compute_enabled: bool = False
+    compute_admin_ids: list[UUID4] = Field(default_factory=list)
+    compute_platform_user_ids: list[UUID4] = Field(default_factory=list)
+    compute_queue_limit: int = Field(default=24, ge=1, le=1000)
+    compute_account_queue_limit: int = Field(default=3, ge=1, le=100)
+    compute_account_running_limit: int = Field(default=1, ge=1, le=16)
+    compute_queue_seconds: int = Field(default=86400, ge=1)
+    compute_run_seconds: int = Field(default=1800, ge=1)
+    compute_heartbeat_timeout_seconds: int = Field(default=30, ge=10)
+    compute_min_free_bytes: int = Field(default=512 * 1024**2, ge=0)
+    compute_staging_bytes: int = Field(default=8 * 1024**3, ge=320 * 1024**2)
+    compute_staging_retention_seconds: int = Field(default=86400, ge=600)
+    compute_default_min_memory_mib: int = Field(default=6000, ge=1)
+    compute_default_max_seq_length: int = Field(default=512, ge=64, le=2048)
+    compute_default_max_batch: int = Field(default=1, ge=1, le=4)
+    compute_default_max_steps: int = Field(default=100, ge=1)
+    compute_default_template_sha256: Sha256 | None = None
+    compute_second_enabled: bool = False
+    compute_second_revision: Revision | None = None
+    compute_second_template_sha256: Sha256 | None = None
+    compute_second_min_memory_mib: int = Field(default=16384, ge=1)
+    compute_second_max_seq_length: int = Field(default=512, ge=64, le=2048)
+    compute_second_max_batch: int = Field(default=1, ge=1, le=4)
+    compute_second_max_steps: int = Field(default=100, ge=1)
+
+    @model_validator(mode="after")
+    def validate_compute(self):
+        if self.compute_enabled and (not self.auth_enabled or not self.resolved_database_url.startswith("sqlite")):
+            raise ValueError("Remote compute requires authenticated accounts and SQLite")
+        if self.compute_enabled and self.api_prefix != "/api/v1":
+            raise ValueError("Remote compute uses the Agent protocol at /api/v1")
+        if self.compute_enabled and self.app_env == "production" and not self.auth_cookie_secure:
+            raise ValueError("Production remote compute requires secure session cookies")
+        if self.compute_second_enabled and not (
+                self.compute_enabled and self.compute_second_revision and self.compute_second_template_sha256):
+            raise ValueError("Publishing the second model requires its audited revision and template hash")
+        return self
 
     @model_validator(mode="after")
     def require_explicit_account_origins(self):

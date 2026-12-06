@@ -68,6 +68,7 @@ export async function request(
       headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (response.status === 204) return null;
     if (raw === "blob" && response.ok) return await response.blob();
     const data = await response.json().catch(() => null);
     if (!response.ok)

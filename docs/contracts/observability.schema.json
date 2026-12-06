@@ -111,7 +111,10 @@
         "ARTIFACT_NOT_READY",
         "INVALID_ARTIFACT",
         "ARTIFACT_TOO_LARGE",
-        "DOWNLOAD_BUSY"
+        "DOWNLOAD_BUSY",
+        "COMPUTE_UNAVAILABLE",
+        "COMPUTE_CONFLICT",
+        "COMPUTE_QUOTA"
       ],
       "title": "ApiErrorCode",
       "type": "string"
@@ -563,7 +566,10 @@
           "type": "integer"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },

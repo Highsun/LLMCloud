@@ -193,7 +193,10 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
@@ -468,7 +471,10 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
@@ -632,7 +638,10 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },

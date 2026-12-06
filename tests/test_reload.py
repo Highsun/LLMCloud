@@ -41,7 +41,8 @@ class ReloadTests(unittest.TestCase):
             self.assert_code("INVALID_ARTIFACT", lambda: reload_and_generate("/tmp/task", "/tmp/cache", prompt="test"))
 
     def verified(self):
-        return SimpleNamespace(manifest=SimpleNamespace(model_revision="a" * 40, chat_template_sha256="b" * 64))
+        return SimpleNamespace(manifest=SimpleNamespace(base_model="Qwen/Qwen2.5-1.5B-Instruct",
+            model_revision="a" * 40, chat_template_sha256="b" * 64))
 
     def test_cache_revision_comes_from_audited_manifest(self):
         verified = self.verified()
@@ -50,7 +51,7 @@ class ReloadTests(unittest.TestCase):
                 patch("trainer.reload.verify_model_cache", return_value=cached) as cache, \
                 patch("trainer.reload._generate", return_value={"response": "controlled"}) as generate:
             self.assertEqual(reload_and_generate("/tmp/task", "/tmp/cache", prompt="test"), {"response": "controlled"})
-            cache.assert_called_once_with("/tmp/cache", "a" * 40)
+            cache.assert_called_once_with("/tmp/cache", "a" * 40, model_id="Qwen/Qwen2.5-1.5B-Instruct")
             self.assertIs(generate.call_args.args[0], verified)
 
     def test_template_mismatch_prevents_gpu(self):

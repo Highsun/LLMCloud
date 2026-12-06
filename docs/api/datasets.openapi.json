@@ -477,7 +477,10 @@
           "ARTIFACT_NOT_READY",
           "INVALID_ARTIFACT",
           "ARTIFACT_TOO_LARGE",
-          "DOWNLOAD_BUSY"
+          "DOWNLOAD_BUSY",
+          "COMPUTE_UNAVAILABLE",
+          "COMPUTE_CONFLICT",
+          "COMPUTE_QUOTA"
         ],
         "title": "ApiErrorCode"
       },

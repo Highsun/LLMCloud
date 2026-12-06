@@ -122,8 +122,27 @@
               }
             }
           },
+          "403": {
+            "description": "Platform access required",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated UUID; matches error.request_id",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "DATASET_NOT_FOUND",
+            "description": "DATASET_NOT_FOUND or personal GPU not found",
             "headers": {
               "X-Request-ID": {
                 "description": "Server-generated UUID; matches error.request_id",
@@ -143,6 +162,25 @@
           },
           "409": {
             "description": "IDEMPOTENCY_CONFLICT",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated UUID; matches error.request_id",
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "COMPUTE_QUOTA",
             "headers": {
               "X-Request-ID": {
                 "description": "Server-generated UUID; matches error.request_id",
@@ -1101,7 +1139,10 @@
           "ARTIFACT_NOT_READY",
           "INVALID_ARTIFACT",
           "ARTIFACT_TOO_LARGE",
-          "DOWNLOAD_BUSY"
+          "DOWNLOAD_BUSY",
+          "COMPUTE_UNAVAILABLE",
+          "COMPUTE_CONFLICT",
+          "COMPUTE_QUOTA"
         ],
         "title": "ApiErrorCode"
       },
@@ -1180,6 +1221,63 @@
           "error"
         ],
         "title": "ErrorResponse"
+      },
+      "ExecutionView": {
+        "properties": {
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlatformTarget"
+              },
+              {
+                "$ref": "#/components/schemas/PersonalTarget"
+              }
+            ],
+            "title": "Target",
+            "discriminator": {
+              "propertyName": "kind",
+              "mapping": {
+                "personal": "#/components/schemas/PersonalTarget",
+                "platform": "#/components/schemas/PlatformTarget"
+              }
+            }
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "waiting_gpu",
+              "waiting_model",
+              "waiting_storage",
+              "assigned",
+              "training",
+              "disconnected",
+              "uploading",
+              "archiving",
+              "archived",
+              "failed"
+            ],
+            "title": "Phase"
+          },
+          "diagnostic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diagnostic"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target",
+          "phase"
+        ],
+        "title": "ExecutionView"
       },
       "LogsPage": {
         "properties": {
@@ -1373,6 +1471,40 @@
         ],
         "title": "MetricsPage"
       },
+      "PersonalTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "personal",
+            "title": "Kind"
+          },
+          "node_id": {
+            "type": "string",
+            "format": "uuid4",
+            "title": "Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "node_id"
+        ],
+        "title": "PersonalTarget"
+      },
+      "PlatformTarget": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "platform",
+            "title": "Kind",
+            "default": "platform"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlatformTarget"
+      },
       "SourceState": {
         "type": "string",
         "enum": [
@@ -1390,13 +1522,42 @@
             "type": "string"
           },
           "base_model": {
-            "const": "Qwen/Qwen2.5-0.5B-Instruct",
             "default": "Qwen/Qwen2.5-0.5B-Instruct",
+            "enum": [
+              "Qwen/Qwen2.5-0.5B-Instruct",
+              "Qwen/Qwen2.5-1.5B-Instruct"
+            ],
             "title": "Base Model",
             "type": "string"
           },
           "config": {
             "$ref": "#/components/schemas/TrainingConfig"
+          },
+          "compute_target": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "personal": "#/components/schemas/PersonalTarget",
+                    "platform": "#/components/schemas/PlatformTarget"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlatformTarget"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PersonalTarget"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Compute Target"
           }
         },
         "required": [
@@ -1421,7 +1582,10 @@
           },
           "base_model": {
             "type": "string",
-            "const": "Qwen/Qwen2.5-0.5B-Instruct",
+            "enum": [
+              "Qwen/Qwen2.5-0.5B-Instruct",
+              "Qwen/Qwen2.5-1.5B-Instruct"
+            ],
             "title": "Base Model"
           },
           "model_revision": {
@@ -1485,7 +1649,11 @@
                   "DISPATCH_FAILED",
                   "DISPATCH_UNCERTAIN",
                   "WORKER_INTERRUPTED",
-                  "TASK_ABANDONED"
+                  "TASK_ABANDONED",
+                  "TASK_CANCELLED",
+                  "QUEUE_EXPIRED",
+                  "REMOTE_TIMEOUT",
+                  "COMPUTE_REVOKED"
                 ]
               },
               {
@@ -1542,6 +1710,16 @@
           },
           "config": {
             "$ref": "#/components/schemas/TrainingConfig"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -1694,7 +1872,10 @@
           },
           "base_model": {
             "type": "string",
-            "const": "Qwen/Qwen2.5-0.5B-Instruct",
+            "enum": [
+              "Qwen/Qwen2.5-0.5B-Instruct",
+              "Qwen/Qwen2.5-1.5B-Instruct"
+            ],
             "title": "Base Model"
           },
           "model_revision": {
@@ -1758,7 +1939,11 @@
                   "DISPATCH_FAILED",
                   "DISPATCH_UNCERTAIN",
                   "WORKER_INTERRUPTED",
-                  "TASK_ABANDONED"
+                  "TASK_ABANDONED",
+                  "TASK_CANCELLED",
+                  "QUEUE_EXPIRED",
+                  "REMOTE_TIMEOUT",
+                  "COMPUTE_REVOKED"
                 ]
               },
               {

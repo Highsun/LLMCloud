@@ -13,6 +13,7 @@ from pydantic import (
 from backend.app.core.task_contract import (
     DEFAULT_TASK_PAGE_SIZE, MAX_TASK_PAGE_SIZE, TaskErrorCode, TaskStatus,
 )
+from backend.app.models.compute_schemas import ComputeTarget, ExecutionView
 from backend.app.models.error_schemas import ApiError, ApiErrorCode, ErrorResponse
 from trainer.contracts import BaseModelId, ContractModel, NonNegativeInt, PositiveInt, Revision
 from trainer.lora_config import TrainingConfig
@@ -24,6 +25,7 @@ class TaskCreate(BaseModel):
     dataset_id: UUID4
     base_model: BaseModelId = "Qwen/Qwen2.5-0.5B-Instruct"
     config: TrainingConfig = Field(default_factory=TrainingConfig)
+    compute_target: ComputeTarget | None = None
 
 
 class TaskListQuery(BaseModel):
@@ -114,6 +116,7 @@ class TaskSummary(ContractModel):
 
 class TaskDetail(TaskSummary):
     config: TrainingConfig
+    execution: ExecutionView | None = None
 
 
 class TaskPage(ContractModel):

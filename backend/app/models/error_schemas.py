@@ -40,6 +40,9 @@ class ApiErrorCode(StrEnum):
     INVALID_ARTIFACT = ObservabilityErrorCode.INVALID_ARTIFACT.value
     ARTIFACT_TOO_LARGE = ObservabilityErrorCode.ARTIFACT_TOO_LARGE.value
     DOWNLOAD_BUSY = ObservabilityErrorCode.DOWNLOAD_BUSY.value
+    COMPUTE_UNAVAILABLE = "COMPUTE_UNAVAILABLE"
+    COMPUTE_CONFLICT = "COMPUTE_CONFLICT"
+    COMPUTE_QUOTA = "COMPUTE_QUOTA"
 
 
 class ErrorDetail(BaseModel):

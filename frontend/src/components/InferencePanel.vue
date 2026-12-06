@@ -4,12 +4,16 @@ import { supports, formatDate } from "../workspace";
 import { createInference, createInferenceTasks, unicodeLength } from "../inference";
 import AppIcon from "./AppIcon.vue";
 import EmptyState from "./EmptyState.vue";
+import ComputeTargetSelect from "./ComputeTargetSelect.vue";
+import { computeTarget } from "../compute";
 import ErrorNotice from "./ErrorNotice.vue";
 
 const taskId = ref("");
 const prompt = ref("");
 const maxTokens = ref(128);
 const mode = ref("compare");
+const target = ref("");
+const remote = computed(() => supports("/compute/nodes"));
 const active = ref(false);
 const state = reactive({});
 const tasks = reactive({});
@@ -30,12 +34,13 @@ const questions = [
   "异步任务队列如何处理模型训练请求？",
   "LoRA 微调与全量微调有什么区别？",
 ];
-watch([taskId, mode], () => inference.cancel(state.busy
+watch([taskId, mode, target], () => inference.cancel(state.busy
   ? "已停止原请求的等待；GPU 可能仍在清理，请稍后再生成。" : ""), { flush: "sync" });
 function generate() {
   if (!canGenerate.value) return;
   return inference.start({ task_id: taskId.value, prompt: prompt.value,
-    max_new_tokens: maxTokens.value, mode: mode.value });
+    max_new_tokens: maxTokens.value, mode: mode.value,
+    ...(remote.value && target.value ? { compute_target: computeTarget(target.value) } : {}) });
 }
 function loadPage(page = tasks.page) {
   if (!taskAvailable.value || !active.value) return;
@@ -65,6 +70,7 @@ onBeforeUnmount(leave);
   <form class="panel inference-composer" aria-labelledby="composer-title" @submit.prevent="generate">
     <div class="section-heading"><h2 id="composer-title"><AppIcon name="sliders" />推理设置</h2></div>
     <div class="inference-options">
+      <div v-if="remote" class="inference-field"><ComputeTargetSelect id="inference-compute" v-model="target" original /></div>
       <div class="inference-field">
         <label class="field-label" for="inference-task">选择 Adapter</label>
         <select id="inference-task" v-model="taskId" :disabled="tasks.busy || !tasks.items.length">

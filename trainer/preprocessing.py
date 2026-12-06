@@ -162,9 +162,10 @@ def prepare_training_data(dataset_path, tokenizer, *, max_seq_length=512,
     return PreparedTrainingData(train, validation)
 
 
-def load_training_tokenizer(cache_dir, revision):
-    from trainer.model_cache import verify_model_cache
-    cached = verify_model_cache(cache_dir, revision)
+def load_training_tokenizer(cache_dir, revision, *, model_id=None, cached=None):
+    from trainer.model_cache import MODEL_ID, verify_model_cache
+    if cached is None:
+        cached = verify_model_cache(cache_dir, revision, model_id=model_id or MODEL_ID)
     try:
         from transformers import AutoTokenizer
         tokenizer = AutoTokenizer.from_pretrained(str(cached.snapshot_dir), use_fast=True,

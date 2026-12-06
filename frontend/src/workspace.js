@@ -18,6 +18,9 @@ export const workspace = reactive({
   checking: false,
   checkedAt: null,
   models: [],
+  compute: null,
+  computeError: null,
+  computeLoading: false,
   modelError: null,
   paths: null,
   discoveryError: null,
@@ -171,6 +174,31 @@ export async function loadTasks(
   }
 }
 
+let computeGeneration = 0;
+
+export function resetCompute() {
+  computeGeneration++;
+  workspace.compute = null;
+  workspace.computeError = null;
+  workspace.computeLoading = false;
+}
+
+export async function loadCompute() {
+  if (!supports("/compute/nodes") || workspace.computeLoading) return;
+  workspace.computeLoading = true;
+  const generation = computeGeneration;
+  try {
+    const result = await request("/compute/nodes");
+    if (generation !== computeGeneration) return;
+    workspace.compute = result;
+    workspace.computeError = null;
+  } catch (error) {
+    if (generation === computeGeneration) workspace.computeError = error;
+  } finally {
+    if (generation === computeGeneration) workspace.computeLoading = false;
+  }
+}
+
 export async function refreshWorkspace() {
   if (workspace.checking) return;
   workspace.checking = true;
@@ -211,6 +239,7 @@ export async function refreshWorkspace() {
       }),
   ]);
   await Promise.allSettled([
+    loadCompute(),
     supports("/datasets")
       ? loadDatasets(1)
       : Promise.resolve().then(() => {

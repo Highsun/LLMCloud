@@ -11,6 +11,9 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.api.dataset_openapi import add_dataset_schemas
 from backend.app.api.auth import require_user, router as auth_router
 from backend.app.api.datasets import router as dataset_router
+from backend.app.api.compute import agent as agent_router, browser as compute_router
+from backend.app.services.remote_compute import RemoteCompute
+from backend.app.services.remote_artifacts import RemoteArtifacts
 from backend.app.api.inference import add_inference_schema, router as inference_router
 from backend.app.api.tasks import router as task_router
 from backend.app.api.task_observability import router as observability_router
@@ -38,6 +41,17 @@ def create_app(settings: Settings | None = None, *, task_publisher=None, inferen
     engine = create_database_engine(settings.resolved_database_url)
     sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     inference_repository = InferenceRepository(sessions)
+    remote = RemoteCompute(settings, sessions) if settings.compute_enabled else None
+    if remote is not None:
+        remote.storage = RemoteArtifacts(remote)
+
+    async def maintain_remote():
+        while True:
+            try:
+                await run_in_threadpool(remote.storage.maintenance)
+            except (DatasetServiceError, OSError):
+                pass  # Retry persisted intents and transient storage failures.
+            await sleep(5)
 
     async def prune_inference():
         while True:
@@ -52,9 +66,16 @@ def create_app(settings: Settings | None = None, *, task_publisher=None, inferen
     async def lifespan(_app: FastAPI):
         try:
             settings.ensure_directories()
-            init_db(engine, require_auth=settings.auth_enabled)
+            init_db(engine, require_auth=settings.auth_enabled, require_compute=settings.compute_enabled)
+            if remote is not None:
+                # Archive and heartbeat writes must be able to commit during read-only polling.
+                with engine.connect() as connection:
+                    connection.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
+                remote.storage.prepare()
             async with create_task_group() as maintenance:
                 maintenance.start_soon(prune_inference)
+                if remote is not None:
+                    maintenance.start_soon(maintain_remote)
                 try:
                     yield
                 finally:
@@ -73,19 +94,22 @@ def create_app(settings: Settings | None = None, *, task_publisher=None, inferen
         },
     )
     app.state.settings = settings
+    app.state.remote_compute = remote
     app.state.auth_service = AuthService(sessions, settings)
     app.state.dataset_service = DatasetService(settings, sessions)
     app.state.task_repository = SqlTaskRepository(sessions)
     app.state.task_service = TaskService(settings, app.state.task_repository,
-        task_publisher if task_publisher is not None else CeleryPublisher(settings))
-    app.state.task_observability_service = TaskObservabilityService(settings, app.state.task_repository)
+        task_publisher if task_publisher is not None else CeleryPublisher(settings), remote)
+    app.state.task_observability_service = TaskObservabilityService(settings, app.state.task_repository,
+        remote.storage if remote else None)
     app.state.task_download_service = TaskDownloadService(settings, app.state.task_repository)
     app.state.inference_repository = inference_repository
     app.state.inference_publisher = inference_publisher if inference_publisher is not None else CeleryPublisher(settings)
     # add_middleware prepends: request context -> CORS -> safe errors -> routes.
     app.add_middleware(APIErrorMiddleware, upload_path=f"{settings.api_prefix}/datasets",
         task_path=f"{settings.api_prefix}/tasks", inference_path=f"{settings.api_prefix}/inference",
-        auth_path=f"{settings.api_prefix}/auth", auth_enabled=settings.auth_enabled)
+        auth_path=f"{settings.api_prefix}/auth", auth_enabled=settings.auth_enabled,
+        compute_prefix=settings.api_prefix if remote is not None else None)
     app.add_middleware(
         CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=settings.auth_enabled,
         allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type", "Idempotency-Key"],
@@ -94,6 +118,9 @@ def create_app(settings: Settings | None = None, *, task_publisher=None, inferen
     app.add_middleware(RequestIDMiddleware)
     app.include_router(router, prefix=settings.api_prefix)
     app.include_router(auth_router, prefix=settings.api_prefix)
+    if remote is not None:
+        app.include_router(compute_router, prefix=settings.api_prefix)
+        app.include_router(agent_router, prefix=settings.api_prefix)
     for protected in (dataset_router, task_router, observability_router, download_router, inference_router):
         app.include_router(protected, prefix=settings.api_prefix, dependencies=[Depends(require_user)])
 
@@ -106,7 +133,7 @@ def create_app(settings: Settings | None = None, *, task_publisher=None, inferen
                 app.openapi_schema["components"].setdefault("securitySchemes", {})["SessionCookie"] = {
                     "type": "apiKey", "in": "cookie", "name": "llmcloud_session"}
                 for path, methods in app.openapi_schema["paths"].items():
-                    if (path.startswith(tuple(f"{settings.api_prefix}/{name}" for name in ("datasets", "tasks", "inference")))
+                    if (path.startswith(tuple(f"{settings.api_prefix}/{name}" for name in ("datasets", "tasks", "inference", "compute")))
                             or path == f"{settings.api_prefix}/auth/me"):
                         for operation in methods.values():
                             if isinstance(operation, dict):

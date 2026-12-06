@@ -50,11 +50,21 @@ class AdapterResponse(Response):
                 await run_in_threadpool(self.prepared.close)
 
 
-async def prepare_response(service, task_id):
+async def prepare_response(service, task_id, *, include_checksum=False):
     ticket = PreparationTicket(service, task_id)
     try:
         prepared = await run_in_threadpool(ticket.run)
-        return AdapterResponse(prepared, task_id)
+        response = AdapterResponse(prepared, task_id)
+        if include_checksum:
+            from hashlib import file_digest
+
+            def checksum():
+                value = file_digest(prepared.stream, "sha256").hexdigest()
+                prepared.stream.seek(0)
+                return value
+
+            response.headers["X-Content-SHA256"] = await run_in_threadpool(checksum)
+        return response
     except BaseException:
         leftover = ticket.abandon()
         if leftover is not None:

@@ -2,6 +2,8 @@
 
 更新：2026-11-04；契约 1.0.0。M3-03 已实现任务创建/列表/详情 HTTP、请求去重和真实 Redis/Celery Publisher；[任务 OpenAPI](tasks.openapi.json) 从实际 app.openapi() 导出。M3-04 Worker/公共锁已合入并完成真实 Redis 缺缓存 CPU 消费检查，05 已接通 HTTP/SQL 并审查合入，GPU 和生产浏览器链路已在 [07 A 真实运行](../worklogs/2026-11-04-m3-07-a.md) 通过，B 异步复核已通过，待同步人工联调。类型与分工见 [共享契约](../contracts/tasks.md)、[完整计划](../m3-development-plan.md) 和 [Worker](../worker.md)。
 
+启用 AutoDL 时，任务可传 `compute_target`，目录可配置额外的已验证基础模型。远端任务在同一事务中排队，并在详情报告 `execution`。省略目标的旧请求按部署默认值执行，已有去重键保留原任务快照和算力目标。[远端算力接口](compute.md)
+
 ## 接口与输入
 
 基础路径 /api/v1；资源 ID 为服务端 UUIDv4，时间为 UTC/RFC 3339。复用已有 ErrorResponse 的核心结构、request_id 和真实 HTTP 状态；客户端用稳定 code，不解析中文文案。
@@ -15,7 +17,7 @@
 | GET /tasks/{task_id}/logs | 任务安全日志尾部，tail | 200，LogsPage；M4-02 已实现 |
 | GET /tasks/{task_id}/adapter | 仅已完成且审计通过，拒绝查询参数 | 200，application/zip 二进制；M4-03 已实现 |
 
-POST 保留 TaskCreate 的 dataset_id/base_model/config 字段：dataset_id 必填且为 UUIDv4；base_model 默认且只允许 Qwen/Qwen2.5-0.5B-Instruct；config 默认 {}，按原 TrainingConfig 补齐默认值。未知字段拒绝。服务器固定 model_revision/runtime，不接收服务器路径、revision、max_steps、状态、哈希或用户归属。请求为未压缩 UTF-8 application/json，允许 UTF-8 charset/identity 编码；不接受重复 JSON 键（含嵌套配置）、非有限数字、无效 JSON 或非对象正文。未知/重复查询和重复去重请求头也拒绝。
+POST 保留 TaskCreate 的 dataset_id/base_model/config 字段：dataset_id 必填且为 UUIDv4；base_model 默认 Qwen/Qwen2.5-0.5B-Instruct，远端模式接受目录中已发布的模型；config 默认 {}，按原 TrainingConfig 补齐默认值。未知字段拒绝。服务器固定 model_revision/runtime，不接收服务器路径、revision、max_steps、状态、哈希或用户归属。请求为未压缩 UTF-8 application/json，允许 UTF-8 charset/identity 编码；不接受重复 JSON 键（含嵌套配置）、非有限数字、无效 JSON 或非对象正文。未知/重复查询和重复去重请求头也拒绝。
 
 任务 JSON 运行时上限为 64 KiB（65,536 字节）。声明超限不读取正文；真实分块累计也受限，伪造 Content-Length 不能绕过。415 使用 UNSUPPORTED_MEDIA_TYPE，JSON/字段错误 422/VALIDATION_ERROR，非法 Content-Length 为 400/HTTP_ERROR。M1 数据集上传上限和错误语义不变。
 

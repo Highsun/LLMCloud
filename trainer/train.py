@@ -45,8 +45,8 @@ def train(
             log("preflight", task_id=str(request.task_id), precision=request.runtime.precision)
             write_json(request.output_dir / "training_config.json", snapshot(request))
             log("model_loading")
-            cached = verify_model_cache(request.cache_dir, request.model_revision)
-            tokenizer = load_training_tokenizer(request.cache_dir, request.model_revision)
+            cached = verify_model_cache(request.cache_dir, request.model_revision, model_id=request.base_model)
+            tokenizer = load_training_tokenizer(request.cache_dir, request.model_revision, model_id=request.base_model, cached=cached)
             log("data_preparation")
             prepared = prepare_training_data(request.dataset_path, tokenizer, max_seq_length=request.config.max_seq_length,
                 validation_dataset_path=request.validation_dataset_path, dataset_manifest_path=request.dataset_manifest_path)

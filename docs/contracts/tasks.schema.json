@@ -71,7 +71,10 @@
         "ARTIFACT_NOT_READY",
         "INVALID_ARTIFACT",
         "ARTIFACT_TOO_LARGE",
-        "DOWNLOAD_BUSY"
+        "DOWNLOAD_BUSY",
+        "COMPUTE_UNAVAILABLE",
+        "COMPUTE_CONFLICT",
+        "COMPUTE_QUOTA"
       ],
       "title": "ApiErrorCode",
       "type": "string"
@@ -152,6 +155,98 @@
       "title": "ErrorResponse",
       "type": "object"
     },
+    "ExecutionView": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "discriminator": {
+            "mapping": {
+              "personal": "#/$defs/PersonalTarget",
+              "platform": "#/$defs/PlatformTarget"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlatformTarget"
+            },
+            {
+              "$ref": "#/$defs/PersonalTarget"
+            }
+          ],
+          "title": "Target"
+        },
+        "phase": {
+          "enum": [
+            "queued",
+            "waiting_gpu",
+            "waiting_model",
+            "waiting_storage",
+            "assigned",
+            "training",
+            "disconnected",
+            "uploading",
+            "archiving",
+            "archived",
+            "failed"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "diagnostic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diagnostic"
+        }
+      },
+      "required": [
+        "target",
+        "phase"
+      ],
+      "title": "ExecutionView",
+      "type": "object"
+    },
+    "PersonalTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "personal",
+          "title": "Kind",
+          "type": "string"
+        },
+        "node_id": {
+          "format": "uuid4",
+          "title": "Node Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "node_id"
+      ],
+      "title": "PersonalTarget",
+      "type": "object"
+    },
+    "PlatformTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "platform",
+          "default": "platform",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "PlatformTarget",
+      "type": "object"
+    },
     "RuntimeOptions": {
       "additionalProperties": false,
       "description": "Internal execution choices; these are not public LoRA form fields.",
@@ -196,13 +291,42 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
           "default": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
         "config": {
           "$ref": "#/$defs/TrainingConfig"
+        },
+        "compute_target": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "personal": "#/$defs/PersonalTarget",
+                  "platform": "#/$defs/PlatformTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/PlatformTarget"
+                },
+                {
+                  "$ref": "#/$defs/PersonalTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compute Target"
         }
       },
       "required": [
@@ -225,7 +349,10 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
@@ -289,7 +416,11 @@
                 "DISPATCH_FAILED",
                 "DISPATCH_UNCERTAIN",
                 "WORKER_INTERRUPTED",
-                "TASK_ABANDONED"
+                "TASK_ABANDONED",
+                "TASK_CANCELLED",
+                "QUEUE_EXPIRED",
+                "REMOTE_TIMEOUT",
+                "COMPUTE_REVOKED"
               ],
               "type": "string"
             },
@@ -343,6 +474,17 @@
         },
         "config": {
           "$ref": "#/$defs/TrainingConfig"
+        },
+        "execution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -404,7 +546,10 @@
           "type": "integer"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
@@ -616,7 +761,10 @@
           "type": "string"
         },
         "base_model": {
-          "const": "Qwen/Qwen2.5-0.5B-Instruct",
+          "enum": [
+            "Qwen/Qwen2.5-0.5B-Instruct",
+            "Qwen/Qwen2.5-1.5B-Instruct"
+          ],
           "title": "Base Model",
           "type": "string"
         },
@@ -680,7 +828,11 @@
                 "DISPATCH_FAILED",
                 "DISPATCH_UNCERTAIN",
                 "WORKER_INTERRUPTED",
-                "TASK_ABANDONED"
+                "TASK_ABANDONED",
+                "TASK_CANCELLED",
+                "QUEUE_EXPIRED",
+                "REMOTE_TIMEOUT",
+                "COMPUTE_REVOKED"
               ],
               "type": "string"
             },

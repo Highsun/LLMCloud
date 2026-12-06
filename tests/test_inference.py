@@ -35,12 +35,14 @@ class InferenceStoreTests(unittest.TestCase):
         setup_store(self)
         self.task_id = completed(self)
         self.infer = InferenceRepository(self.sessions)
+        self.clock = time.time()
+        self.enterContext(patch("backend.app.services.inference_repository.time", return_value=self.clock))
         self.body = InferenceRequest(task_id=self.task_id, prompt="CPU fixture", max_new_tokens=4)
 
     def reserve(self, job_id=None, **kwargs):
         job_id = job_id or str(uuid4())
-        result = self.infer.reserve(job_id, self.body, kwargs.get("claim_by", time.time() + 10),
-                                    kwargs.get("finish_by", time.time() + 90))
+        result = self.infer.reserve(job_id, self.body, kwargs.get("claim_by", self.clock + 10),
+                                    kwargs.get("finish_by", self.clock + 90))
         return job_id, result
 
     def test_two_simultaneous_reservations_have_one_winner(self):
@@ -70,7 +72,7 @@ class InferenceStoreTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 job, _ = self.reserve()
                 if operation == "expire":
-                    with patch("backend.app.services.inference_repository.time", return_value=time.time() + 11):
+                    with patch("backend.app.services.inference_repository.time", return_value=self.clock + 11):
                         self.assertIsNone(self.infer.claim_inference(job))
                 elif operation == "cancel":
                     self.infer.cancel_inference(job)
@@ -114,7 +116,7 @@ class InferenceStoreTests(unittest.TestCase):
         self.assertIsNone(self.reserve()[1])
 
     def test_elapsed_running_deadline_does_not_free_gpu(self):
-        job, _ = self.reserve(finish_by=time.time() - 1)
+        job, _ = self.reserve(finish_by=self.clock - 1)
         self.infer.claim_inference(job)
         self.infer.prune_inference()
         self.assertEqual(self.reserve()[1], "GPU_BUSY")
@@ -133,7 +135,7 @@ class InferenceStoreTests(unittest.TestCase):
         self.infer.claim_inference(job)
         self.infer.complete_inference(job, result={"answer": "private"})
         active, _ = self.reserve()
-        with patch("backend.app.services.inference_repository.time", return_value=time.time() + 601):
+        with patch("backend.app.services.inference_repository.time", return_value=self.clock + 601):
             self.infer.prune_inference()
         self.assertIsNone(self.infer.get_inference(job))
         self.assertEqual(self.infer.get_inference(active)[0], FINISHED)  # expired waiting
@@ -263,7 +265,8 @@ class InferenceExecutionTests(unittest.TestCase):
         from trainer.contracts import TrainingFailure
         job, _ = self.reserve()
         settings = Settings(_env_file=None, data_dir=self.data, log_dir=self.root / "logs")
-        completed_artifact = SimpleNamespace(spec=SimpleNamespace(model_revision="a" * 40))
+        completed_artifact = SimpleNamespace(spec=SimpleNamespace(model_revision="a" * 40,
+            base_model="Qwen/Qwen2.5-0.5B-Instruct"))
         missing = TrainingError(TrainingFailure(code="MODEL_NOT_CACHED", stage="model_loading", message="test"))
         with patch.object(self.infer, "get_completed_artifact", return_value=completed_artifact), \
              patch("worker.inference.snapshot_completed_artifact", return_value=(None, object(), None, None)), \

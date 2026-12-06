@@ -13,7 +13,7 @@ from uuid import uuid4
 from backend.app.core.task_contract import TaskStatus
 from backend.app.core.task_migration import _decode, _state
 from backend.app.core.worker_lock import WorkerInstanceLock, WorkerLockBusy, WorkerLockError
-from backend.app.services.task_records import execution_spec, identifier, task_detail
+from backend.app.services.task_records import execution_spec, identifier, task_detail, transition_time
 from trainer.artifacts import sha256, verify_training_artifacts
 from trainer.contracts import TrainingError
 
@@ -86,7 +86,7 @@ def _inspect(row, data_dir, now):
                 total_steps=manifest.summary.total_steps, progress=1.0, output_path=f"outputs/{detail.id}",
                 manifest_sha256=sha256(root / "manifest.json"),
                 training_summary=manifest.summary.model_dump(mode="json"),
-                finished_at=_dbtime(manifest.finished_at), error_code=None, error_message=None)
+                finished_at=_dbtime(transition_time(row, manifest.finished_at)), error_code=None, error_message=None)
             task_detail({**row, **values})
             return ReconciliationItem(row, TaskStatus.COMPLETED, "verified_completion", values)
         # A complete but unclaimed bundle is anomalous: never invent its owner/start.
@@ -97,7 +97,7 @@ def _inspect(row, data_dir, now):
     values = dict(status=TaskStatus.FAILED,
         error_code="WORKER_INTERRUPTED" if interrupted else "TASK_ABANDONED",
         error_message="离线对账确认训练进程已停止，任务未完成。" if interrupted else "离线对账结束未完成派发或排队的任务，未自动重投。",
-        finished_at=_dbtime(now))
+        finished_at=_dbtime(transition_time(row, now)))
     task_detail({**row, **values})
     return ReconciliationItem(row, TaskStatus.FAILED, reason, values)
 
@@ -216,8 +216,12 @@ def reconcile_tasks(engine, data_dir, log_dir, *, apply=False, services_stopped=
                 return {**report, "state": "not_initialized" if state == "not_initialized" else "blocked",
                         "code": "task_schema_migration_required"}
             rows = _rows(connection, selected)
+            exists = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_executions'").fetchone()
+            remote_ids = {row[0] for row in connection.execute(
+                "SELECT task_id FROM remote_executions WHERE kind='training'")} if exists else set()
             connection.rollback()
-            items = [_inspect(row, data_dir, now) for row in rows]
+            items = [ReconciliationItem(row, None, "remote_compute_managed", {})
+                     if row["id"] in remote_ids else _inspect(row, data_dir, now) for row in rows]
             report["items"] = [item.public() for item in items]
             report["state"] = "blocked" if any(item.blocked for item in items) else "ready" if any(item.target for item in items) else "current"
             if apply and report["state"] == "ready":

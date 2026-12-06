@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { ApiError, saveFile } from "../api";
 import {
   configFields,
@@ -8,11 +8,39 @@ import {
 } from "../training-config";
 import { loadDatasets, loadTasks, submissionState, taskSubmission, supports, workspace } from "../workspace";
 import AppIcon from "./AppIcon.vue";
+import ComputeTargetSelect from "./ComputeTargetSelect.vue";
+import { computeAvailable, computeTarget } from "../compute";
 import ErrorNotice from "./ErrorNotice.vue";
 
 const restored = submissionState.intent?.payload;
 const config = reactive({ ...structuredClone(defaultConfig), ...restored?.config });
 const datasetId = ref(restored?.dataset_id || "");
+const modelId = ref(restored?.base_model || "");
+const target = ref(restored?.compute_target?.node_id || restored?.compute_target?.kind || "");
+const remote = computed(() => supports("/compute/nodes"));
+const models = computed(() => workspace.models.filter((model) => model.enabled !== false));
+const selectedModel = computed(() => models.value.find((model) => model.id === modelId.value));
+watch(models, (items) => {
+  if (!modelId.value) modelId.value = (items.find((model) => model.default) || items[0])?.id || "";
+}, { immediate: true });
+watch(() => workspace.compute?.platform_allowed, (allowed) => {
+  if (!target.value && allowed) target.value = "platform";
+}, { immediate: true });
+const match = computed(() => {
+  if (!remote.value || !selectedModel.value || !target.value || !workspace.compute) return "";
+  const model = selectedModel.value;
+  const node = workspace.compute.nodes.find((item) => item.id === target.value);
+  const online = target.value === "platform" ? workspace.compute.platform_online : node?.online;
+  const caches = target.value === "platform" ? workspace.compute.platform_ready : node?.inventory?.models;
+  const matches = caches?.some((cache) => cache.model_id === model.id && cache.revision === model.revision &&
+    (!model.template_sha256 || cache.template_sha256 === model.template_sha256));
+  if (node?.inventory?.memory_mib && node.inventory.memory_mib < model.min_gpu_memory_mib)
+    return "节点显存低于该模型的要求。";
+  if (node?.inventory?.precisions?.length && !node.inventory.precisions.includes(model.precision))
+    return "节点不支持此训练精度。";
+  if (!online || (node && !node.accepting)) return "提交后等待 GPU 上线或开放接单。";
+  return matches ? "节点已校验此模型版本。" : "提交后等待节点准备此模型版本。";
+});
 const modulesText = ref((restored?.config.target_modules || defaultConfig.target_modules).join(", "));
 const submitting = computed(() => submissionState.busy);
 const locked = computed(() => submitting.value || submissionState.intent?.status === "uncertain");
@@ -23,7 +51,8 @@ const modules = computed(() => [
 ]);
 const payload = computed(() => ({
   dataset_id: datasetId.value,
-  base_model: "Qwen/Qwen2.5-0.5B-Instruct",
+  base_model: modelId.value || "Qwen/Qwen2.5-0.5B-Instruct",
+  ...(remote.value && target.value ? { compute_target: computeTarget(target.value) } : {}),
   config: { ...config, target_modules: modules.value },
 }));
 const effectiveBatch = computed(
@@ -38,7 +67,7 @@ const canSubmit = computed(
   () =>
     supports("/tasks", "post") &&
     Boolean(datasetId.value) &&
-    modelAllowed.value,
+    modelAllowed.value && (!remote.value || computeAvailable(target.value, workspace.compute)),
 );
 function reset() {
   if (locked.value) return;
@@ -49,6 +78,11 @@ function reset() {
 }
 function validate() {
   const errors = validateConfig(payload.value.config);
+  const model = selectedModel.value;
+  if (remote.value && model) {
+    if (config.max_seq_length > model.max_seq_length) errors.push(`当前模型的序列长度上限为 ${model.max_seq_length}。`);
+    if (config.per_device_train_batch_size > model.max_batch) errors.push(`当前模型的批次上限为 ${model.max_batch}。`);
+  }
   if (errors.length) {
     error.value = new ApiError(errors.join(" "));
     return false;
@@ -91,12 +125,19 @@ async function submit() {
           <span class="subtle">训练输入</span>
         </div>
         <label class="field-label" for="base-model">基础模型</label
-        ><select id="base-model" disabled>
-          <option>Qwen2.5-0.5B-Instruct</option>
+        ><select id="base-model" v-model="modelId" :disabled="locked || models.length < 2">
+          <option v-if="!models.length" value="">Qwen2.5-0.5B-Instruct</option>
+          <option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }}</option>
         </select>
-        <p class="field-help">
-          第一版使用 0.5B 指令模型。模型目录不代表权重已缓存。
-        </p>
+        <p v-if="selectedModel?.revision" class="field-help mono">版本 {{ selectedModel.revision }}</p>
+        <template v-if="remote">
+          <ComputeTargetSelect id="training-compute" v-model="target" :disabled="locked" />
+          <p v-if="match" class="field-help" role="status">{{ match }}</p>
+          <p v-if="target" class="field-help">训练数据将发送到{{ target === 'platform' ? '平台 GPU' : '所选个人 GPU' }}。</p>
+          <p v-if="workspace.compute" class="field-help">排队 {{ workspace.compute.account_queued }} / {{ workspace.compute.account_queue_limit }} · 执行 {{ workspace.compute.account_running }} / {{ workspace.compute.account_running_limit }}</p>
+          <a href="#compute">管理 GPU</a>
+          <ErrorNotice :error="workspace.computeError" />
+        </template>
         <ErrorNotice :error="workspace.modelError" /><label
           class="field-label"
           for="training-dataset"
@@ -225,8 +266,7 @@ async function submit() {
     <aside class="stack">
       <section class="panel summary-panel">
         <h2>实验摘要</h2>
-        <div class="model-mark">Q<span>0.5B</span></div>
-        <h3>Qwen2.5 Instruct</h3>
+        <h3>{{ selectedModel?.name || 'Qwen2.5-0.5B-Instruct' }}</h3>
         <p class="muted">普通 LoRA · 单 GPU</p>
         <dl class="summary-list">
           <div>
@@ -290,7 +330,7 @@ async function submit() {
                 ? "选择数据集后即可提交。"
                 : !modelAllowed
                   ? "等待模型目录确认可用模型。"
-                  : "提交后由 GPU Worker 排队执行。"
+                  : remote ? "提交后由所选 GPU 排队执行。" : "提交后由 GPU Worker 排队执行。"
           }}
         </p>
       </section>

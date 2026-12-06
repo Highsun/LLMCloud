@@ -28,10 +28,10 @@ def _clear_exception_frames(error):
         error = error.__cause__ or error.__context__
 
 
-def _load_cached_model(settings, revision):
+def _load_cached_model(settings, revision, model_id):
     paths = resolve_model_paths(data_dir=settings.data_dir)
     try:
-        return verify_model_cache(paths.cache_dir, revision)
+        return verify_model_cache(paths.cache_dir, revision, model_id=model_id)
     except TrainingError:
         raise DatasetServiceError(InferenceErrorCode.MODEL_NOT_CACHED, "模型缓存不可用。", 503) from None
 
@@ -62,7 +62,7 @@ def execute_inference(job_id, repository, settings):
             _, verified, _, _ = snapshot_completed_artifact(
                 settings, completed, resources, area="inference", checkpoint=checkpoint)
             checkpoint()
-            cached = _load_cached_model(settings, completed.spec.model_revision)
+            cached = _load_cached_model(settings, completed.spec.model_revision, completed.spec.base_model)
             checkpoint()
             generated = generate_verified_adapter(verified, cached, prompt=body.prompt,
                 max_new_tokens=body.max_new_tokens, compare=body.mode == "compare", checkpoint=checkpoint)

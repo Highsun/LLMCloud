@@ -16,5 +16,6 @@
     "max_seq_length": 512,
     "logging_steps": 1,
     "seed": 42
-  }
+  },
+  "compute_target": null
 }

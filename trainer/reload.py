@@ -24,7 +24,7 @@ def reload_and_generate(output_dir, cache_dir, *, prompt, input_text="", max_new
     validate_generation(prompt, input_text, max_new_tokens)
     verified = verify_training_artifacts(output_dir, outputs_root=outputs_root,
         expected_task_id=expected_task_id, expected_revision=expected_revision)
-    cached = verify_model_cache(cache_dir, verified.manifest.model_revision)
+    cached = verify_model_cache(cache_dir, verified.manifest.model_revision, model_id=verified.manifest.base_model)
     if cached.manifest.chat_template_sha256 != verified.manifest.chat_template_sha256:
         fail("INVALID_ARTIFACT", "reloading", "产物模板与固定基础模型缓存不一致。")
     if os.environ.get("WORLD_SIZE", "1") != "1":

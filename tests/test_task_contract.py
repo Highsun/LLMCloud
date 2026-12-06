@@ -88,7 +88,10 @@ class TaskContractTests(unittest.TestCase):
         values = [TaskDetail.model_validate(json.loads(path.read_text()))
                   for path in sorted(EXAMPLES.glob("detail-*.json"))]
         self.assertEqual({value.status for value in values}, set(TaskStatus))
-        self.assertEqual(len(values), 8)
+        self.assertEqual(len(values), 9)
+        remote = TaskDetail.model_validate(example("detail-remote-uploading.json"))
+        self.assertEqual((remote.status, remote.execution.phase, remote.execution.target.kind),
+                         (TaskStatus.RUNNING, "uploading", "platform"))
         running = TaskDetail.model_validate(example("detail-running-saving.json"))
         self.assertEqual((running.status, running.progress), (TaskStatus.RUNNING, 1.0))
         failed = TaskDetail.model_validate(example("detail-failed-training.json"))

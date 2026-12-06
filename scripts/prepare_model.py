@@ -10,7 +10,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from trainer.contracts import TrainingError, TrainingFailure  # noqa: E402
-from trainer.model_cache import prepare_model_cache, resolve_model_paths, verify_model_cache  # noqa: E402
+from trainer.model_cache import MODEL_ID, SECOND_MODEL_ID, prepare_model_cache, resolve_model_paths, verify_model_cache  # noqa: E402
 
 
 def main():
@@ -18,6 +18,7 @@ def main():
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name in ("prepare", "check"):
         command = subparsers.add_parser(name)
+        command.add_argument("--model", choices=(MODEL_ID, SECOND_MODEL_ID), default=MODEL_ID)
         command.add_argument("--revision", required=name == "check", default="main")
         command.add_argument("--env-file", type=Path)
         command.add_argument("--data-dir", type=Path)
@@ -36,15 +37,15 @@ def main():
         os.environ.setdefault("HF_XET_CACHE", str(paths.hf_home / "xet"))
         os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
         if args.command == "prepare":
-            result = prepare_model_cache(paths.cache_dir, args.revision).summary()
+            result = prepare_model_cache(paths.cache_dir, args.revision, model_id=args.model).summary()
         else:
             os.environ["HF_HUB_OFFLINE"] = "1"
             os.environ["TRANSFORMERS_OFFLINE"] = "1"
             if args.gpu:
                 from trainer.model_probe import probe_model_gpu
-                result = probe_model_gpu(paths.cache_dir, args.revision, precision=args.precision)
+                result = probe_model_gpu(paths.cache_dir, args.revision, precision=args.precision, model_id=args.model)
             else:
-                result = verify_model_cache(paths.cache_dir, args.revision).summary()
+                result = verify_model_cache(paths.cache_dir, args.revision, model_id=args.model).summary()
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0
     except TrainingError as error:

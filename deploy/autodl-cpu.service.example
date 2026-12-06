@@ -1,0 +1,19 @@
+[Unit]
+Description=LLMCloud AutoDL central CPU API
+After=network.target
+RequiresMountsFor=/srv/llmcloud-state
+
+[Service]
+User=llmcloud
+Group=llmcloud
+WorkingDirectory=/srv/llmcloud
+EnvironmentFile=/etc/llmcloud/cpu.env
+Environment=PATH=/srv/llmcloud/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /srv/llmcloud/scripts/start_compute_api.sh
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=110
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

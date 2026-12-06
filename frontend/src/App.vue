@@ -1,6 +1,6 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { formatDate, refreshWorkspace, workspace } from "./workspace";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { formatDate, loadCompute, refreshWorkspace, resetCompute, supports, workspace } from "./workspace";
 import AppIcon from "./components/AppIcon.vue";
 import OverviewPanel from "./components/OverviewPanel.vue";
 import DatasetPanel from "./components/DatasetPanel.vue";
@@ -9,6 +9,7 @@ import TasksPanel from "./components/TasksPanel.vue";
 import InferencePanel from "./components/InferencePanel.vue";
 import GuidePanel from "./components/GuidePanel.vue";
 import AccountPanel from "./components/AccountPanel.vue";
+import ComputePanel from "./components/ComputePanel.vue";
 
 const props = defineProps({ account: { type: Object, default: null } });
 const emit = defineEmits(["account-updated"]);
@@ -42,19 +43,24 @@ const main = ref(null);
 const mobileMenu = ref(null);
 const nav = ref(null);
 const accountPage = { id: "account", label: "用户中心" };
+const computePage = { id: "compute", label: "GPU 算力", component: ComputePanel };
+const showCompute = computed(() => Boolean(props.account && supports("/compute/nodes")));
+let computeTimer;
 const displayName = computed(() => props.account?.display_name || props.account?.username);
 const avatar = computed(() => Array.from(displayName.value || "研")[0].toUpperCase());
 const page = computed(
   () => current.value === "account" && props.account
     ? accountPage
-    : pages.find((item) => item.id === current.value) || pages[0],
+    : current.value === "compute" && showCompute.value
+      ? computePage
+      : pages.find((item) => item.id === current.value) || pages[0],
 );
 const connectionLabel = computed(() => workspace.health ? "API 在线" : workspace.checking ? "连接中" : "API 未连接");
 
 function navigate(focus = true) {
   const hash = window.location.hash.slice(1);
   const isAccount = hash === accountPage.id && props.account;
-  current.value = isAccount || pages.some((item) => item.id === hash) ? hash : "overview";
+  current.value = isAccount || (hash === "compute" && showCompute.value) || pages.some((item) => item.id === hash) ? hash : "overview";
   navOpen.value = false;
   document.title = `${page.value.label} · LLMCloud`;
   if (focus)
@@ -80,8 +86,18 @@ onMounted(() => {
   navigate(false);
   window.addEventListener("hashchange", hashChanged);
   refreshWorkspace();
+  computeTimer = window.setInterval(() => {
+    if (showCompute.value && !document.hidden) loadCompute();
+  }, 8000);
 });
-onBeforeUnmount(() => window.removeEventListener("hashchange", hashChanged));
+watch(showCompute, () => {
+  if (window.location.hash === "#compute") navigate(false);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("hashchange", hashChanged);
+  window.clearInterval(computeTimer);
+  resetCompute();
+});
 </script>
 
 <template>
@@ -134,6 +150,10 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", hashChanged));
         </div>
         <div class="nav-group">
           <p class="nav-label">偏好与帮助</p>
+          <a v-if="showCompute" href="#compute" :aria-current="current === 'compute' ? 'page' : undefined"
+            @click="current === 'compute' && navOpen && toggleNavigation()">
+            <AppIcon name="chip" size="17" />GPU 算力
+          </a>
           <a v-if="account" href="#account" :aria-current="current === 'account' ? 'page' : undefined"
             @click="current === 'account' && navOpen && toggleNavigation()">
             <AppIcon name="user" size="17" />用户中心

@@ -15,6 +15,15 @@ class HealthResponse(BaseModel):
 
 
 class ModelInfo(BaseModel):
+    revision: str | None = None
+    default: bool | None = None
+    enabled: bool | None = None
+    min_gpu_memory_mib: int | None = None
+    precision: str | None = None
+    template_sha256: str | None = None
+    max_seq_length: int | None = None
+    max_batch: int | None = None
+    max_steps: int | None = None
     id: str
     name: str
     description: str

@@ -7,6 +7,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
 
 from backend.app.api.errors import detail, error_response
+from backend.app.models.compute_schemas import JSON_BYTES
 from backend.app.core.dataset_contract import MAX_MULTIPART_BYTES
 from backend.app.core.task_contract import MAX_TASK_BODY_BYTES
 from backend.app.core.request_context import RequestLogger, request_id_context
@@ -43,13 +44,15 @@ class APIErrorMiddleware:
     """Runs inside CORS, so even early upload failures and 500s get CORS headers."""
 
     def __init__(self, app, *, upload_path: str, task_path: str | None = None,
-                 inference_path: str | None = None, auth_path: str | None = None, auth_enabled=False):
+                 inference_path: str | None = None, auth_path: str | None = None, auth_enabled=False,
+                 compute_prefix: str | None = None):
         self.app = app
         self.upload_path = upload_path
         self.task_path = task_path
         self.inference_path = inference_path
         self.auth_path = auth_path
         self.auth_enabled = auth_enabled
+        self.compute_prefix = compute_prefix
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -69,8 +72,11 @@ class APIErrorMiddleware:
         json_limits = {self.task_path: MAX_TASK_BODY_BYTES, self.inference_path: MAX_INFERENCE_BODY_BYTES}
         if self.auth_path:
             json_limits.update({f"{self.auth_path}/{action}": MAX_TASK_BODY_BYTES for action in ("register", "login", "logout", "me")})
-        is_json = path in json_limits
-        limit = json_limits.get(path, MAX_MULTIPART_BYTES)
+        is_compute_json = self.compute_prefix is not None and (
+            path.startswith((f"{self.compute_prefix}/agents/", f"{self.compute_prefix}/compute/"))
+            or path.startswith(f"{self.compute_prefix}/tasks/") and path.endswith("/cancel"))
+        is_json = path in json_limits or is_compute_json
+        limit = json_limits.get(path, JSON_BYTES if is_compute_json else MAX_MULTIPART_BYTES)
 
         def too_large():
             if is_json:

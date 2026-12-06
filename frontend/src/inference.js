@@ -19,6 +19,14 @@ export function inferenceInput(input) {
   check(["adapter", "compare"].includes(input.mode), "mode", "请选择有效的生成模式。");
   const body = { task_id: input.task_id, prompt: input.prompt,
     max_new_tokens: input.max_new_tokens, mode: input.mode };
+  if (input.compute_target !== undefined) {
+    const target = input.compute_target;
+    const platform = target?.kind === "platform" && !target.node_id;
+    const personal = target?.kind === "personal" && isTaskId(target.node_id);
+    check(platform || personal, "compute_target", "请选择有效的推理算力。");
+    if (platform) body.compute_target = { kind: "platform" };
+    if (personal) body.compute_target = { kind: "personal", node_id: target.node_id };
+  }
   check(new TextEncoder().encode(JSON.stringify(body)).length <= 65536,
     "prompt", "请求超过 64 KiB，请缩短提示词。");
   if (details.length) throw new ApiError("请检查推理设置。", { code: "VALIDATION_ERROR", details });

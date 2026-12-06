@@ -33,10 +33,12 @@ class TrainingContractTests(unittest.TestCase):
         request = TrainRequest.model_validate(value)
         self.assertIsInstance(request.dataset_path, Path)
         self.assertEqual(request.output_dir.name, str(request.task_id))
+        candidate = TrainRequest.model_validate({**value, "base_model": "Qwen/Qwen2.5-1.5B-Instruct"})
+        self.assertEqual(candidate.model_revision, request.model_revision)
         with self.assertRaises(ValidationError):
             request.model_revision = "main"
         for update in ({"model_revision": "main"}, {"model_revision": "abcd"},
-                       {"base_model": "Qwen/Qwen2.5-1.5B-Instruct"},
+                       {"base_model": "Qwen/Qwen2.5-3B-Instruct"},
                        {"user_id": "client-supplied"}):
             with self.subTest(update=update), self.assertRaises(ValidationError):
                 TrainRequest.model_validate({**value, **update})

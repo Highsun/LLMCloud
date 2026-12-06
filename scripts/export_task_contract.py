@@ -10,6 +10,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from pydantic.json_schema import models_json_schema  # noqa: E402
 
+from backend.app.models.compute_schemas import ExecutionView
 from backend.app.core.task_contract import (  # noqa: E402
     DEFAULT_MODEL_REVISION, MAX_TASK_BODY_BYTES, TASK_CONTRACT_VERSION,
     ExecutionOutcome, PublishOutcome, TaskStatus,
@@ -74,6 +75,9 @@ def build_examples() -> dict:
     )
     values = {
         "create-request.json": TaskCreate(dataset_id=dataset_id),
+        "create-remote-request.json": TaskCreate(dataset_id=dataset_id, compute_target={"kind": "platform"}),
+        "detail-remote-uploading.json": saving.model_copy(update={"execution": ExecutionView(
+            target={"kind": "platform"}, phase="uploading")}),
         "submission-headers.json": TaskSubmissionHeaders(idempotency_key="22222222-2222-4222-8222-222222222222"),
         "list-query.json": TaskListQuery(status="RUNNING"),
         "list-response.json": TaskPage(items=summaries, total=5, page=1, page_size=20, total_pages=1),

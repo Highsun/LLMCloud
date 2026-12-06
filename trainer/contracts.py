@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from trainer.lora_config import TrainingConfig
 
 TRAINING_CONTRACT_VERSION = "1.0.0"
-BaseModelId = Literal["Qwen/Qwen2.5-0.5B-Instruct"]
+BaseModelId = Literal["Qwen/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct"]
 Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]

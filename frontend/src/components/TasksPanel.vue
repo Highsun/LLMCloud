@@ -21,6 +21,7 @@ import { createTaskPolling } from "../task-polling";
 import { progressLabel, validateTaskDetail } from "../task-detail";
 import { createTaskObservability } from "../task-observability";
 import { createTaskDownload } from "../task-download";
+import { executionLabels } from "../compute";
 
 const filter = computed(() => workspace.taskStatus);
 const selected = ref(null);
@@ -29,6 +30,8 @@ const observations = reactive({});
 const observer = createTaskObservability({ state: observations, request, supports });
 const metrics = computed(() => observations.metrics.points);
 const detailError = ref(null);
+const cancelError = ref(null);
+const cancelling = ref(false);
 const downloadState = reactive({});
 const downloader = createTaskDownload({ state: downloadState });
 const downloading = computed(() => downloadState.busy);
@@ -56,6 +59,7 @@ async function readDetail(id, isNew = false, manual = false) {
     observer.select(id);
     downloader.select(id);
     detailError.value = null;
+    cancelError.value = null;
   }
   try {
     const data = await request(`/tasks/${encodeURIComponent(id)}`, { signal });
@@ -70,6 +74,23 @@ async function readDetail(id, isNew = false, manual = false) {
     if (current === sequence && alive) detailLoading.value = false;
   }
 }
+async function cancelQueued() {
+  if (cancelling.value || !selected.value?.execution || selected.value.status !== "QUEUED") return;
+  const id = selected.value.id;
+  cancelling.value = true;
+  cancelError.value = null;
+  try {
+    await request(`/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  } catch (error) {
+    if (selected.value?.id === id) cancelError.value = error;
+  } finally {
+    cancelling.value = false;
+    if (selected.value?.id === id) {
+      await Promise.allSettled([readDetail(id, false, true), pollTasks()]);
+    }
+  }
+}
+
 const taskPolling = createTaskPolling({
   shouldPoll: () =>
     alive && polling.value && !document.hidden && supports("/tasks"),
@@ -313,7 +334,7 @@ onBeforeUnmount(() => {
         <h2>
           任务详情
           <span class="badge" :class="stateOf(selected.status).tone">{{
-            stateOf(selected.status).label
+            selected.error_code === "TASK_CANCELLED" ? "已取消" : stateOf(selected.status).label
           }}</span>
         </h2>
         <p class="mono subtle">{{ selected.id }}</p>
@@ -327,8 +348,15 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <ErrorNotice :error="detailError" />
+    <ErrorNotice :error="cancelError" />
+    <p v-if="selected.execution" class="field-help" role="status">
+      {{ selected.execution.target.kind === "platform" ? "平台 GPU" : "我的 GPU" }} · {{ executionLabels[selected.execution.phase] }}
+      <span v-if="selected.execution.diagnostic"> · {{ selected.execution.diagnostic }}</span>
+    </p>
+    <p v-if="selected.model_revision" class="field-help mono">{{ selected.base_model }} · {{ selected.model_revision }}</p>
     <p v-if="detailLoading" class="field-help" role="status">正在读取任务详情…</p>
     <div class="detail-actions">
+      <button v-if="selected.execution && selected.status === 'QUEUED' && supports('/tasks/{task_id}/cancel', 'post')" class="text-button" :disabled="cancelling" @click="cancelQueued">取消排队</button>
       <button class="text-button" :disabled="detailLoading || !supports('/tasks/{task_id}')" @click="readDetail(selected.id, false, true)">刷新任务详情</button>
       <button class="text-button" :disabled="!selected.status || observations.metrics.loading || observations.logs.loading || (!supports('/tasks/{task_id}/metrics') && !supports('/tasks/{task_id}/logs'))" @click="observer.refresh({ force: true })">刷新指标与日志</button>
     </div>

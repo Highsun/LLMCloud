@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from backend.app.api.errors import detail, validation_error
-from backend.app.api.auth import authorize_task
+from backend.app.api.auth import authorize_task, require_user
 from backend.app.api.task_openapi import response_headers
 from backend.app.api.tasks import parse_json_body, parse_query
 from backend.app.core.task_contract import PublishOutcome
@@ -55,6 +55,9 @@ def _failure(code):
 
 def add_inference_schema(openapi):
     schema = InferenceRequest.model_json_schema(ref_template="#/components/schemas/{model}")
+    schemas = openapi.setdefault("components", {}).setdefault("schemas", {})
+    for name, definition in schema.pop("$defs", {}).items():
+        schemas.setdefault(name, definition)
     schema["x-max-body-bytes"] = MAX_INFERENCE_BODY_BYTES
     schema["x-duplicate-json-keys"] = "rejected"
     openapi.setdefault("components", {}).setdefault("schemas", {})["InferenceRequest"] = schema
@@ -120,12 +123,19 @@ async def infer(request: Request) -> InferenceResponse:
         raise ClientDisconnect()
 
     state = request.app.state
+    remote = state.remote_compute
+    repository = state.inference_repository
+    if remote is not None:
+        from backend.app.services.remote_inference import RemoteInference
+        repository = RemoteInference(remote, (await require_user(request))["id"])
+    elif body.compute_target is not None:
+        raise DatasetServiceError(ApiErrorCode.COMPUTE_UNAVAILABLE, "当前部署未启用远端算力。", 422)
     job_id = request.state.request_id
     # Use the server-generated id even if admission commits just as this
     # coroutine is cancelled. Cleanup is harmless for a denied reservation.
     cleanup = True
     try:
-        denied = await run_in_threadpool(state.inference_repository.reserve, job_id, body,
+        denied = await run_in_threadpool(repository.reserve, job_id, body,
             wall_start + INFERENCE_CLAIM_SECONDS, wall_start + INFERENCE_WAIT_SECONDS)
         if denied is not None:
             cleanup = False
@@ -133,7 +143,9 @@ async def infer(request: Request) -> InferenceResponse:
         if await request.is_disconnected():
             raise ClientDisconnect()
         published = PublishOutcome.NOT_SENT
-        if monotonic() < claim_deadline:
+        if remote is not None:
+            published = PublishOutcome.ACCEPTED
+        elif monotonic() < claim_deadline:
             try:
                 published = await run_in_threadpool(state.inference_publisher.publish_inference, job_id)
             except Exception as exc:
@@ -144,7 +156,7 @@ async def infer(request: Request) -> InferenceResponse:
         async with create_task_group() as waiting:
             waiting.start_soon(_watch_disconnect, request, waiting.cancel_scope)
             try:
-                result = await _wait_for_result(state.inference_repository, job_id, published,
+                result = await _wait_for_result(repository, job_id, published,
                                                 claim_deadline, deadline)
             except (DatasetServiceError, TaskStoreError) as exc:
                 # Raise outside the task group so the HTTP error keeps its shape.
@@ -162,6 +174,6 @@ async def infer(request: Request) -> InferenceResponse:
         if cleanup:
             with CancelScope(shield=True):
                 try:
-                    await run_in_threadpool(state.inference_repository.cancel_inference, job_id)
+                    await run_in_threadpool(repository.cancel_inference, job_id)
                 except TaskStoreError:
                     logger.warning("inference_cleanup_unconfirmed request_id=%s", job_id)

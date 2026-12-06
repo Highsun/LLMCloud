@@ -23,6 +23,7 @@ class TaskStatus(StrEnum):
 # Trainer failures retain their original codes. Recovery/dispatch belong to tasks.
 TaskErrorCode = FailureCode | Literal[
     "DISPATCH_FAILED", "DISPATCH_UNCERTAIN", "WORKER_INTERRUPTED", "TASK_ABANDONED",
+    "TASK_CANCELLED", "QUEUE_EXPIRED", "REMOTE_TIMEOUT", "COMPUTE_REVOKED",
 ]
 
 

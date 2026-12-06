@@ -6,11 +6,11 @@ from importlib.metadata import version
 import time
 
 from trainer.contracts import RuntimeOptions, TrainingError
-from trainer.model_cache import _fail, verify_model_cache
+from trainer.model_cache import MODEL_ID, _fail, verify_model_cache
 
 
-def probe_model_gpu(cache_dir, revision, *, precision="bf16"):
-    cached = verify_model_cache(cache_dir, revision)
+def probe_model_gpu(cache_dir, revision, *, precision="bf16", model_id=MODEL_ID):
+    cached = verify_model_cache(cache_dir, revision, model_id=model_id)
     options = RuntimeOptions(precision=precision)
     try:
         import torch

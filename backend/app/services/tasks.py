@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass
 import logging
+from math import ceil
 
+from backend.app.models.compute_schemas import PlatformTarget
+from backend.app.services.compute_catalog import published_entry
 from backend.app.core.task_contract import PublishOutcome, TaskStatus
 from backend.app.core.task_protocols import TaskStoreError
 from backend.app.core.request_context import RequestLogger
@@ -34,8 +37,8 @@ def database_error():
 
 
 class TaskService:
-    def __init__(self, settings, repository, publisher):
-        self.settings, self.repository, self.publisher = settings, repository, publisher
+    def __init__(self, settings, repository, publisher, remote=None):
+        self.settings, self.repository, self.publisher, self.remote = settings, repository, publisher, remote
 
     def _uncertain(self, task_id):
         try:
@@ -45,13 +48,34 @@ class TaskService:
         return TaskServiceError(ApiErrorCode.DISPATCH_UNCERTAIN,
             "任务派发结果待确认，请查询该任务。", 503, task_id=task_id)
 
+    def with_execution(self, task):
+        if self.remote is None:
+            return task
+        execution = self.remote.view(task)
+        return task if execution is None else task.model_copy(update={"execution": execution})
+
+    def prepare_remote(self, request, dataset_rows):
+        entry = published_entry(self.settings, request.base_model, request.config)
+        config = request.config
+        steps_per_epoch = ceil(ceil(dataset_rows / config.per_device_train_batch_size) / config.gradient_accumulation_steps)
+        planned = steps_per_epoch * config.num_train_epochs
+        runtime = RuntimeOptions(precision=self.settings.training_precision,
+            max_steps=min(planned, entry.max_steps, self.settings.training_max_steps or planned), local_files_only=True)
+        target = request.compute_target or PlatformTarget()
+
+        def queue(session, task_id):
+            self.remote.queue(session, task_id, self.repository.user_id, target, entry, runtime)
+
+        return entry.revision, runtime, queue
+
     def create(self, request, idempotency_key=None):
         try:
             created = self.repository.create(request,
                 model_revision=self.settings.default_model_revision,
                 runtime=RuntimeOptions(precision=self.settings.training_precision,
                     max_steps=self.settings.training_max_steps, local_files_only=True),
-                idempotency_key=idempotency_key)
+                idempotency_key=idempotency_key,
+                prepare_remote=self.prepare_remote if self.remote is not None and self.settings.compute_enabled else None)
         except TaskDatasetNotFound:
             raise TaskServiceError(ApiErrorCode.DATASET_NOT_FOUND, "数据集不存在。", 404) from None
         except IdempotencyConflict:
@@ -59,7 +83,9 @@ class TaskService:
         except TaskStoreError:
             raise database_error() from None
         if not created.created:
-            return TaskSubmission(created.task, True)
+            return TaskSubmission(self.with_execution(created.task), True)
+        if self.remote is not None and self.settings.compute_enabled:
+            return TaskSubmission(self.with_execution(created.task), False)
         task_id = created.task.id
         try:
             outcome = PublishOutcome(self.publisher.publish(task_id, created.celery_task_id))
@@ -98,4 +124,4 @@ class TaskService:
             raise database_error() from None
         if task is None:
             raise TaskServiceError(ApiErrorCode.TASK_NOT_FOUND, "训练任务不存在。", 404)
-        return task
+        return self.with_execution(task)

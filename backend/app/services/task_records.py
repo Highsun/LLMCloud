@@ -1,6 +1,6 @@
 """SQL-independent record checks shared by task persistence and explicit migration."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 
@@ -21,9 +21,19 @@ def identifier(value) -> str:
 
 def request_sha256(request: TaskCreate) -> str:
     request = TaskCreate.model_validate(request.model_dump())
-    raw = json.dumps(request.model_dump(mode="json"), sort_keys=True, ensure_ascii=False,
+    raw = json.dumps(request.model_dump(mode="json", exclude={"compute_target"}), sort_keys=True, ensure_ascii=False,
                      separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def transition_time(row, now: datetime) -> datetime:
+    """Keep state timestamps ordered even when the host wall clock steps backward."""
+    previous = row["started_at"] or row["created_at"]
+    if isinstance(previous, str):
+        previous = datetime.fromisoformat(previous)
+    if previous.tzinfo is None:
+        previous = previous.replace(tzinfo=timezone.utc)
+    return max(now, previous)
 
 
 def execution_spec(row) -> TaskExecutionSpec:

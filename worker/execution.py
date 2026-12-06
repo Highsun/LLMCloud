@@ -70,7 +70,10 @@ def _request(spec, settings):
     except Exception as error:
         raise _error(spec.task_id, "INVALID_REQUEST", "preflight", "任务输出、日志或配置路径无效，或已有同名文件。") from error
     # No download, no torch/HF import. The Trainer reuses this same verified cache.
-    verify_model_cache(request.cache_dir, request.model_revision)
+    if request.base_model == "Qwen/Qwen2.5-0.5B-Instruct":
+        verify_model_cache(request.cache_dir, request.model_revision)
+    else:
+        verify_model_cache(request.cache_dir, request.model_revision, model_id=request.base_model)
     return request
 
 

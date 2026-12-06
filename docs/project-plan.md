@@ -1,5 +1,9 @@
 # LLMCloud 八周项目规划
 
+## 2026-12-06 AutoDL 扩展
+
+[AutoDL 评审方案](autodl-remote-compute-development.md)由当前功能分支实施，队友负责上线及云端验收。平台与个人 Agent、0.5B 本机 GPU 实测、归档恢复和待验范围见[本地开发验证](worklogs/2026-12-06-autodl-remote-compute.md)及[上线交接](autodl-remote-compute-handoff.md)。1.5B 在目标 GPU 实验和重载通过后方可发布。
+
 ## 2026-11-15现状与验收方式修订
 
 本日后续用户要求将M5故障/部署/课程交付与队友的账户/持久化/迁移一起完成，M3/M4追加复核留开发完成后统一处理。当前新实现和实测以[最新进度新增段落](project-status-2026-11-15.md#本轮后续更新m5账户与课程材料)及[本轮验收](testing/m5-completion-2026-11-15.md)为准；旧A/B分工不阻止本轮已授权整合，未提供云机不记云部署完成。

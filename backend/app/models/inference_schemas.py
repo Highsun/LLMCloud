@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, UUID4, field_validator, model
 from backend.app.core.task_contract import MAX_TASK_BODY_BYTES
 from backend.app.models.error_schemas import ApiError, ApiErrorCode
 from trainer.contracts import Revision
+from backend.app.models.compute_schemas import ComputeTarget
 
 MAX_INFERENCE_BODY_BYTES = MAX_TASK_BODY_BYTES
 INFERENCE_WAIT_SECONDS = 90
@@ -39,6 +40,7 @@ class InferenceRequest(BaseModel):
     prompt: str = Field(strict=True, min_length=1, max_length=8192)
     max_new_tokens: int = Field(default=128, strict=True, ge=1, le=256)
     mode: Literal["adapter", "compare"] = "adapter"
+    compute_target: ComputeTarget | None = None
 
     @field_validator("prompt")
     @classmethod

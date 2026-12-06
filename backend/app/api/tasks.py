@@ -23,7 +23,7 @@ async def get_task_service(request: Request) -> TaskService:
     from backend.app.api.auth import require_user
     user = await require_user(request)
     service = request.app.state.task_service
-    return TaskService(service.settings, service.repository.for_user(user["id"]), service.publisher) if user is not None else service
+    return TaskService(service.settings, service.repository.for_user(user["id"]), service.publisher, service.remote) if user is not None else service
 
 
 Service = Annotated[TaskService, Depends(get_task_service)]
@@ -101,12 +101,13 @@ async def parse_json_body(request, model):
         raise validation_error(safe_validation_details(error.errors(), ("body",))) from None
 
 
-@router.post("", status_code=202, response_model=TaskDetail, operation_id="create_task",
+@router.post("", status_code=202, response_model=TaskDetail, response_model_exclude_unset=True, operation_id="create_task",
     summary="Persist and dispatch a training task without waiting for execution", openapi_extra=POST_EXTRA,
     responses={202: {"description": "New task accepted; actual state may already be RUNNING", **response_headers(True)},
         200: {"model": TaskDetail, "description": "Idempotent replay; no republish", **response_headers(True)},
         503: SUBMISSION_UNAVAILABLE,
-        **error_responses({400: "HTTP_ERROR", 404: "DATASET_NOT_FOUND", 409: "IDEMPOTENCY_CONFLICT",
+        **error_responses({400: "HTTP_ERROR", 403: "Platform access required", 404: "DATASET_NOT_FOUND or personal GPU not found", 409: "IDEMPOTENCY_CONFLICT",
+                          429: "COMPUTE_QUOTA",
                           413: "REQUEST_TOO_LARGE", 415: "UNSUPPORTED_MEDIA_TYPE", 422: "VALIDATION_ERROR", 500: "INTERNAL_ERROR"})})
 async def create_task(request: Request, response: Response, service: Service) -> TaskDetail:
     parse_query(request)
@@ -125,7 +126,7 @@ async def list_tasks(request: Request, service: Service) -> TaskPage:
     return await run_in_threadpool(service.list, parse_query(request, TaskListQuery))
 
 
-@router.get("/{task_id}", response_model=TaskDetail, operation_id="get_task",
+@router.get("/{task_id}", response_model=TaskDetail, response_model_exclude_unset=True, operation_id="get_task",
     summary="Get persisted task state and configuration",
     responses={200: response_headers(), **error_responses({404: "TASK_NOT_FOUND", 422: "VALIDATION_ERROR", 500: "INTERNAL_ERROR", 503: "DATABASE_UNAVAILABLE"})})
 async def get_task(task_id: UUID4, request: Request, service: Service) -> TaskDetail:

@@ -12,13 +12,14 @@ from pydantic import ValidationError
 
 from trainer.contracts import RuntimeOptions, TrainRequest, TrainingError, TrainingFailure
 from trainer.lora_config import TrainingConfig
-from trainer.model_cache import MODEL_ID, PROJECT_ROOT, resolve_model_paths
+from trainer.model_cache import MODEL_ID, SECOND_MODEL_ID, PROJECT_ROOT, resolve_model_paths
 
 
 def main():
     parser = argparse.ArgumentParser(description="LLMCloud 单 GPU LoRA 训练")
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--model", choices=(MODEL_ID, SECOND_MODEL_ID), default=MODEL_ID)
     parser.add_argument("--validation-dataset", type=Path)
     parser.add_argument("--dataset-manifest", type=Path)
     parser.add_argument("--config", type=Path, help="TrainingConfig JSON；省略使用契约默认值")
@@ -52,7 +53,7 @@ def main():
             validation_dataset_path=absolute(args.validation_dataset) if args.validation_dataset else None,
             dataset_manifest_path=absolute(args.dataset_manifest) if args.dataset_manifest else None,
             output_dir=paths.data_dir / "outputs" / str(task_id), log_path=log_root / "tasks" / f"{task_id}.log",
-            base_model=MODEL_ID, model_revision=args.revision, cache_dir=paths.cache_dir, config=config,
+            base_model=args.model, model_revision=args.revision, cache_dir=paths.cache_dir, config=config,
             runtime=RuntimeOptions(max_steps=args.max_steps, precision=args.precision))
         from trainer.train import train
         def on_progress(event):

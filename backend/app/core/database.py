@@ -29,7 +29,7 @@ engine = create_database_engine(get_settings().resolved_database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
-def init_db(bind: Engine = engine, *, require_auth: bool = False) -> None:
+def init_db(bind: Engine = engine, *, require_auth: bool = False, require_compute: bool = False) -> None:
     # Import mappings, then reject legacy tables before creating any new tables.
     from backend.app.models import entities  # noqa: F401
     from backend.app.core.dataset_migration import require_dataset_schema
@@ -44,7 +44,11 @@ def init_db(bind: Engine = engine, *, require_auth: bool = False) -> None:
         require_auth_schema(bind)
     with bind.begin() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-        Base.metadata.create_all(bind=connection)
+        from backend.app.core.compute_migration import TABLES, require_compute_schema
+        if require_compute:
+            require_compute_schema(connection)
+        tables = [table for table in Base.metadata.sorted_tables if require_compute or table not in TABLES]
+        Base.metadata.create_all(bind=connection, tables=tables)
 
 
 def get_db():

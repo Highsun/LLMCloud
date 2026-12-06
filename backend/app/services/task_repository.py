@@ -7,7 +7,7 @@ import logging
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 
 from backend.app.core.task_contract import TaskStatus
 from backend.app.core.observability_protocols import (
@@ -16,7 +16,9 @@ from backend.app.core.observability_protocols import (
 from backend.app.core.task_protocols import TaskStoreError
 from backend.app.models.entities import Dataset, TrainingTask, utcnow
 from backend.app.models.task_schemas import TaskCreate, TaskDetail, TaskListQuery, TaskPage, TaskSummary
-from backend.app.services.task_records import execution_spec, identifier, request_sha256, task_detail
+from backend.app.models.error_schemas import ApiErrorCode
+from backend.app.services.errors import DatasetServiceError
+from backend.app.services.task_records import execution_spec, identifier, request_sha256, task_detail, transition_time
 from trainer.contracts import Revision, RuntimeOptions, Sha256, TrainingFailure, TrainingProgress, TrainingSummary
 
 logger = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ class SqlTaskRepository:
                         # transactions give count/page consistency and serialize writers.
                         session.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
                     yield session
-        except (TaskDatasetNotFound, IdempotencyConflict):
+        except (TaskDatasetNotFound, IdempotencyConflict, DatasetServiceError):
             raise
         except Exception as error:
             logger.error("task_store_failed reason=%s", type(error).__name__)
@@ -72,31 +74,49 @@ class SqlTaskRepository:
         return row
 
     def _update(self, session, row, values, *conditions):
+        for field in ("started_at", "finished_at"):
+            if values.get(field) is not None:
+                values[field] = transition_time(row, values[field])
         task_detail({**row, **values})
         return session.execute(TABLE.update().where(TABLE.c.id == row["id"], *conditions).values(**values)).rowcount == 1
 
     def create(self, request: TaskCreate, *, model_revision: str, runtime: RuntimeOptions,
-               idempotency_key=None) -> TaskCreation:
+               idempotency_key=None, prepare_remote=None) -> TaskCreation:
         with self._session(write=True) as session:
             request = TaskCreate.model_validate(request.model_dump())
             key = None if idempotency_key is None else identifier(idempotency_key)
             digest = request_sha256(request)
             if key is not None:
                 prior = session.execute(select(TABLE).where(TABLE.c.idempotency_key == key)).mappings().one_or_none()
-                if prior is None and self.user_id is not None:
+                if self.user_id is not None and (prior is None or prepare_remote is not None and
+                        session.scalar(select(Dataset.user_id).where(Dataset.id == prior["dataset_id"])) != self.user_id):
                     # Recover interrupted submissions stored by the standalone account branch.
                     owner_key = sha256(UUID(str(self.user_id)).bytes + UUID(key).bytes).digest()
                     legacy_key = str(UUID(bytes=owner_key[:16], version=4))
                     prior = session.execute(select(TABLE).where(
                         TABLE.c.idempotency_key == legacy_key, *self._visibility()
                     )).mappings().one_or_none()
+                    if prepare_remote is not None:
+                        key = legacy_key
                 if prior is not None:
                     if self.user_id is not None and session.scalar(select(Dataset.user_id).where(Dataset.id == prior["dataset_id"])) != self.user_id:
                         raise IdempotencyConflict("去重键不可用。")
                     detail = task_detail(prior)
                     if prior["request_sha256"] != digest:
                         raise IdempotencyConflict("去重键已用于不同的任务请求。")
+                    if request.compute_target is not None:
+                        from backend.app.models.compute_entities import RemoteExecution
+                        from backend.app.services.remote_compute import RemoteCompute
+                        if not inspect(session.connection()).has_table(RemoteExecution.__tablename__):
+                            raise IdempotencyConflict("不同的算力目标。")
+                        remote = RemoteCompute.training(session, prior["id"])
+                        if remote is None or RemoteCompute.target(remote) != request.compute_target.model_dump(mode="json"):
+                            raise IdempotencyConflict("不同的算力目标。")
                     return TaskCreation(detail, False, UUID(prior["celery_task_id"]))
+            if request.compute_target is not None and prepare_remote is None:
+                raise DatasetServiceError(ApiErrorCode.COMPUTE_UNAVAILABLE, "当前部署未启用远端算力。", 422)
+            if prepare_remote is None and request.base_model != "Qwen/Qwen2.5-0.5B-Instruct":
+                raise DatasetServiceError(ApiErrorCode.COMPUTE_UNAVAILABLE, "本机部署未发布所选模型。", 422)
             dataset = session.get(Dataset, str(request.dataset_id))
             if dataset is None or (self.user_id is not None and dataset.user_id != self.user_id):
                 raise TaskDatasetNotFound("数据集不存在。")
@@ -111,8 +131,14 @@ class SqlTaskRepository:
                 celery_task_id=str(uuid4()), current_step=0, total_steps=0, progress=0.0,
                 output_path=None, manifest_sha256=None, training_summary=None,
                 created_at=utcnow(), started_at=None, finished_at=None)
+            if prepare_remote is not None:
+                model_revision, runtime, queue = prepare_remote(request, dataset.row_count)
+                row.update(status=TaskStatus.QUEUED, model_revision=model_revision,
+                           runtime_options=runtime.model_dump(mode="json"))
             detail = task_detail(row)
             session.execute(TABLE.insert().values(**row))
+            if prepare_remote is not None:
+                queue(session, row["id"])
             return TaskCreation(detail, True, UUID(row["celery_task_id"]))
 
     def get_status(self, task_id):
@@ -146,7 +172,7 @@ class SqlTaskRepository:
             rows = [] if offset >= total else session.execute(select(TABLE).where(*conditions)
                 .order_by(TABLE.c.created_at.desc(), TABLE.c.id.desc())
                 .offset(offset).limit(query.page_size)).mappings()
-            items = [TaskSummary.model_validate(task_detail(row).model_dump(exclude={"config"})) for row in rows]
+            items = [TaskSummary.model_validate(task_detail(row).model_dump(exclude={"config", "execution"})) for row in rows]
             return TaskPage(items=items, total=total, page=query.page, page_size=query.page_size,
                             total_pages=(total + query.page_size - 1) // query.page_size)
 
@@ -183,6 +209,11 @@ class SqlTaskRepository:
             row = self._row(session, task_id)
             if row is None or row["status"] not in (TaskStatus.PENDING, TaskStatus.QUEUED):
                 return None
+            from backend.app.models.compute_entities import RemoteExecution
+            if inspect(session.connection()).has_table(RemoteExecution.__tablename__):
+                from backend.app.services.remote_compute import RemoteCompute
+                if RemoteCompute.training(session, row["id"]) is not None:
+                    return None
             updated = self._update(session, row, dict(status=TaskStatus.RUNNING, claim_token=token,
                 worker_id=worker_id, started_at=utcnow(), error_code=None, error_message=None),
                 TABLE.c.status.in_([TaskStatus.PENDING, TaskStatus.QUEUED]))

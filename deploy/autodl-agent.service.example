@@ -1,0 +1,20 @@
+[Unit]
+Description=LLMCloud outbound GPU Agent
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/llmcloud-gpu
+
+[Service]
+User=llmcloud-gpu
+Group=llmcloud-gpu
+WorkingDirectory=/opt/llmcloud
+EnvironmentFile=/etc/llmcloud/agent.env
+Environment=PATH=/opt/llmcloud/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /opt/llmcloud/scripts/start_compute_agent.sh run
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
