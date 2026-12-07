@@ -1,6 +1,21 @@
 # AutoDL 远程算力上线交接
 
-开发基线为评审提交 `8198fbd`，本地功能分支为 `feature/autodl-remote-compute`。队友使用双方确认的功能提交安装，记录该提交、`uv.lock` 摘要、实例规格、公网入口与逐项验收结果。开发任务的实测范围见[本地验证记录](worklogs/2026-12-06-autodl-remote-compute.md)。[评审方案](autodl-remote-compute-development.md)
+接续分支为 `feature/autodl-remote-compute`。部署时记录实际检出的提交、`uv.lock` 摘要、实例规格、HTTPS 入口和逐项验收结果。[评审方案](autodl-remote-compute-development.md) · [本地验证记录](worklogs/2026-12-06-autodl-remote-compute.md)
+
+## 备案完成后的队友接续
+
+1. 域名备案完成后，为域名配置 DNS、TLS 和 Nginx，按下文检查正式入口和代理上传限制。启动阿里云的 `llmcloud-cpu.service` 和 Nginx，浏览器及 AutoDL 主机都要能通过正式 HTTPS 访问 `/api/v1/health` 与 `/openapi.json`。AutoDL Agent 使用这个 HTTPS 站点地址。
+2. 在 AutoDL 创建带持久盘的 GPU 实例，检出与 CPU 服务相同的功能版本，安装锁定训练依赖。按[下文命令](#autodl-agent-和模型缓存)准备并校验固定 revision 的 Qwen2.5-0.5B-Instruct。先通过 CUDA 探测和模型缓存检查，再在网页开放接单。
+3. 用算力管理员登录网站，打开「GPU 算力」，填可识别的节点名称，如 `AutoDL-测试卡-01`，类型选「平台节点」，生成一次性**节点绑定码**。用 AutoDL 的运行账号执行 `bash scripts/start_compute_agent.sh enroll`，在隐藏输入提示中粘贴绑定码，再执行 `bash scripts/start_compute_agent.sh run`。续用原节点时，从原持久盘读取 Agent 状态目录并直接运行 `run`。
+4. 在「平台节点管理」刷新，确认节点在线、GPU 型号和显存符合预期，模型列表包含正确的 Qwen revision，再点「开放接单」。已登录的普通账号默认有权使用平台 GPU。管理员可在「平台 GPU 用户权限」搜索账号并暂停或恢复权限。
+5. 用独立的普通账号上传小型 JSONL，在「配置微调」选择 Qwen2.5-0.5B-Instruct 和「平台 GPU」，提交短任务。两步冒烟可用 16 行格式样例，训练轮数 1、批次 1、梯度累积 8、最大序列长度 128、日志步数 1。记录任务和执行 UUID，核对平台节点实际领取、两点 Loss、训练日志、中央归档和浏览器 Adapter 下载。
+6. 结束时先停止节点接单，等任务回传归档且页面显示「可以关机或释放」，再停 Agent 和测试实例。保留中央数据库、产物、日志和配置。后续按[云端验收顺序](#云端验收顺序)补 HTTPS 断线续传、释放后下载、换机重载和备份恢复证据。
+
+### 2026-12-07 已验证范围
+
+阿里云 CPU 站点通过受限 SSH 预览完成了一次普通账户训练。管理员提供的平台节点为本地 WSL RTX 3060 Laptop GPU。任务 `6cbee065-fd06-4f8f-b11e-e80f5c508cb1` 使用 Qwen2.5-0.5B-Instruct、BF16，完成 2/2 步，用时 19.07 秒，训练 Loss 为 6.7354 和 3.1757。本地独立审计通过 12 个产物文件、96 个 LoRA 张量，云端执行查询返回 `finished`。本次记录确认中央归档，普通账号浏览器下载由使用者在页面验证。
+
+权限更新部署前已备份原 SQLite，管理员暂停和恢复权限通过浏览器验证。AutoDL 实例、公网 HTTPS、实例释放后下载和换机重载留到备案完成后验收。
 
 ## 阿里云 CPU 服务
 
@@ -12,7 +27,7 @@
    (cd frontend && npm ci && npm run build)
    ```
 
-3. 将以下配置写到服务用户可读的 `/etc/llmcloud/cpu.env`，把示例域名和 UUID 改为目标值。管理员应使用已有账户 UUID。新环境可先启动并注册团队账户，从登录后的 `/api/v1/auth/me` 取 UUID，填入环境文件后重启。普通注册账户不会自动获得平台权限。
+3. 将以下配置写到服务用户可读的 `/etc/llmcloud/cpu.env`，把示例域名和 UUID 改为目标值。新环境可用已有账号授权管理员，从登录后的 `/api/v1/auth/me` 取 UUID，填入管理员名单后重启。也可按下文签发管理员注册码。普通账号登录后按平台默认权限和账号例外使用平台 GPU。
 
    ```dotenv
    APP_ENV=production
@@ -23,6 +38,7 @@
    DATA_DIR=/srv/llmcloud-state/data
    LOG_DIR=/srv/llmcloud-state/logs
    COMPUTE_ADMIN_IDS=["替换为管理员UUID"]
+   COMPUTE_PLATFORM_DEFAULT_ALLOWED=true
    COMPUTE_PLATFORM_USER_IDS=[]
    COMPUTE_DEFAULT_TEMPLATE_SHA256=cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f
    COMPUTE_DEFAULT_MIN_MEMORY_MIB=6000
@@ -52,6 +68,18 @@
 
 5. 使用 [CPU 服务模板](../deploy/autodl-cpu.service.example) 配置 systemd 或用 `bash scripts/start_compute_api.sh` 启动。API 只监听回环地址，远端训练和推理不需要启动本机 Worker 或 Redis。使用 [Nginx HTTPS 模板](../deploy/autodl-nginx.conf)，替换路径及证书后运行 `nginx -t`。安全组只公开 HTTPS 和受团队限制的管理入口。代理按路径分别限制 JSON、数据集、流块和产物大小，并保留 90 秒推理等待预算。避免把请求正文、Authorization、Cookie 或令牌写入代理日志。
 6. 用实际 HTTPS 访问 `/api/v1/health` 和 `/openapi.json`。分别确认站点、节点心跳、模型就绪和接单开关。记录从在线请求到 Agent 领取推理的耗时，目标小于 10 秒。用实际公网链路检查 512 KiB 流块、最大预期 Adapter 文件传输和限额响应。
+
+### 管理员注册
+
+现有账户继续可通过 `COMPUTE_ADMIN_IDS` 授权。要让新账户在注册时获得算力管理员权限，在服务器终端运行 `sudo python3 scripts/configure_admin_invite.py`，输入六位数字并重启 CPU API。命令以隐藏输入读取注册码，写入默认的 `/etc/llmcloud/cpu.env`，并生成供数据库追踪该次签发的随机标识。已有远程算力数据库使用上面的 `migrate_compute.py` 先检查、备份并显式升级。
+
+注册页在有可用注册码时显示「算力管理员」选项。验证和账户创建在同一个 SQLite 事务内完成，成功后该次签发只能使用一次。连续输入五个错误码后，需要签发新的注册码。普通注册照常开放。已成功注册的算力管理员保存在原数据库中，可在续签或移除注册码后继续管理平台节点。已注册的普通账户用 `COMPUTE_ADMIN_IDS` 授权即可。
+
+### 平台 GPU 用户权限
+
+管理员在「GPU 算力 → 平台 GPU 用户权限」搜索普通账号，点击「暂停使用」或「恢复使用」。账号例外保存在 SQLite 中，重启后继续生效。节点的「开放接单」决定它是否领取任务。账号权限暂停后，已排队的训练等待恢复权限，已领取的执行可正常完成。
+
+新部署默认向所有已登录账号开放。如果旧环境配置了非空 `COMPUTE_PLATFORM_USER_IDS`，会沿用原白名单，直至显式设置 `COMPUTE_PLATFORM_DEFAULT_ALLOWED=true`。设置为 `false` 时，只有旧名单、已单独放行的普通账号及管理员可用。网页保存的单账号权限优先于部署默认值与旧名单。
 
 ## AutoDL Agent 和模型缓存
 

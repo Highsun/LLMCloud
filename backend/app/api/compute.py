@@ -6,7 +6,7 @@ import re
 from typing import Annotated, Literal
 
 from anyio import fail_after, open_file
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import UUID4
@@ -16,7 +16,8 @@ from backend.app.api.auth import require_user
 from backend.app.models.compute_schemas import (
     AgentAssignment, AgentCredential, AgentExecution, AgentFinish, BUNDLE_BYTES, CHUNK_BYTES,
     ComputeOverview, EnrollAgent, EnrollmentCode, EnrollmentRequest, FileDigest, FinishReceipt,
-    Heartbeat, HeartbeatReceipt, NodeChange, NodeView, StoppedExecution, StreamAck,
+    Heartbeat, HeartbeatReceipt, NodeChange, NodeView, PlatformAccessChange, PlatformUserAccess,
+    PlatformUserPage, StoppedExecution, StreamAck,
 )
 from backend.app.models.error_schemas import ErrorResponse
 from backend.app.services.remote_compute import not_found, reject, secret_hash
@@ -67,6 +68,20 @@ def overview(service: Service, user_id: User):
 @browser.patch("/compute/nodes/{node_id}", response_model=NodeView | AgentCredential)
 def change(node_id: UUID4, body: NodeChange, service: Service, user_id: User):
     return service.change_node(user_id, node_id, body)
+
+
+@browser.get("/compute/platform-users", response_model=PlatformUserPage)
+def platform_users(response: Response, service: Service, actor_id: User,
+                   username: Annotated[str, Query(max_length=64)] = "",
+                   offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+                   limit: Annotated[int, Query(ge=1, le=50)] = 20):
+    response.headers["Cache-Control"] = "no-store"
+    return service.list_platform_users(actor_id, username.strip(), offset, limit)
+
+
+@browser.patch("/compute/platform-users/{user_id}", response_model=PlatformUserAccess)
+def change_platform_user(user_id: UUID4, body: PlatformAccessChange, service: Service, actor_id: User):
+    return service.change_platform_access(actor_id, user_id, body.allowed)
 
 
 @browser.post("/compute/reconcile", status_code=204)

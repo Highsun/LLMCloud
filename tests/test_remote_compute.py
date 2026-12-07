@@ -2,8 +2,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import sleep, time
 import unittest
@@ -11,6 +14,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from backend.app.core.compute_migration import migrate_compute
@@ -18,9 +22,10 @@ from backend.app.core.config import Settings
 from backend.app.core.database import create_database_engine
 from backend.app.core.task_contract import DEFAULT_MODEL_REVISION, PublishOutcome
 from backend.app.main import create_app
-from backend.app.models.compute_entities import ComputeNode
+from backend.app.models.compute_entities import ComputeAdminInvite, ComputeNode
 from backend.app.models.compute_schemas import STREAM_BYTES
 from backend.app.services.remote_inference import RemoteInference
+from backend.app.services.auth import AuthService
 from backend.app.models.inference_schemas import InferenceRequest
 from trainer.artifacts import sha256 as digest_file
 from trainer.contracts import TrainRequest
@@ -104,6 +109,54 @@ class RemoteComputeTests(unittest.TestCase):
     def claim(self, headers):
         return self.gpu.post(API + "/agents/claim", headers=headers)
 
+    def test_admin_invite_grants_platform_access_once(self):
+        self.settings.compute_admin_invite = SecretStr("a" * 32 + ":012345")
+        self.assertTrue(self.owner.get(API + "/auth/config").json()["admin_registration_enabled"])
+        credentials = {"username": "invited-admin", "password": "fixture-invited-password"}
+        bad = self.gpu.post(API + "/auth/register", json={**credentials, "admin_code": "bad-123456"})
+        self.checked(bad, 422)
+        self.assertNotIn("bad-123456", bad.text)
+        self.checked(self.gpu.post(API + "/auth/register", json={**credentials, "username": "owner",
+            "admin_code": "012345"}), 409)
+        created = self.checked(self.gpu.post(API + "/auth/register", json={**credentials, "admin_code": "012345"}), 201)
+        self.assertNotIn("admin_code", created)
+        self.checked(self.gpu.post(API + "/auth/register", json={**credentials, "username": "second-admin",
+            "admin_code": "012345"}), 403)
+        self.assertEqual(self.owner.get(API + "/auth/config").json(), {"enabled": True})
+        self.settings.compute_admin_invite = None
+        self.checked(self.gpu.post(API + "/auth/login", json=credentials), 200)
+        status = self.checked(self.gpu.get(API + "/compute/nodes"), 200)
+        self.assertTrue(status["admin"])
+        self.assertTrue(status["platform_allowed"])
+        enrollment = self.checked(self.gpu.post(API + "/compute/enrollments", json={"kind": "platform", "name": "Invited GPU"}), 201)
+        self.checked(self.owner.post(API + "/agents/enroll", json={"code": enrollment["code"]}), 201)
+        self.checked(self.other.post(API + "/compute/enrollments", json={"kind": "platform", "name": "Denied GPU"}), 403)
+
+    def test_admin_invite_failure_limit_survives_service_recreation(self):
+        self.settings.compute_admin_invite = SecretStr("b" * 32 + ":012345")
+        credentials = {"username": "candidate", "password": "fixture-invited-password"}
+        for _ in range(5):
+            self.checked(self.gpu.post(API + "/auth/register", json={**credentials, "admin_code": "222222"}), 401)
+        current = self.app.state.auth_service
+        self.app.state.auth_service = AuthService(current.sessions, self.settings)
+        self.assertEqual(self.owner.get(API + "/auth/config").json(), {"enabled": True})
+        self.checked(self.gpu.post(API + "/auth/register", json={**credentials, "admin_code": "012345"}), 429)
+        self.checked(self.gpu.post(API + "/auth/register", json=credentials), 201)
+
+    def test_concurrent_admin_registration_redeems_only_once(self):
+        self.settings.compute_admin_invite = SecretStr("c" * 32 + ":012345")
+
+        def register(username):
+            return self.gpu.post(API + "/auth/register", json={"username": username,
+                "password": "fixture-invited-password", "admin_code": "012345"}).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(pool.map(register, ("admin-one", "admin-two")), (201, 403))
+        with self.remote.transaction(write=False) as session:
+            grant = session.get(ComputeAdminInvite, "c" * 32)
+            self.assertIsNotNone(grant.redeemed_by)
+            self.assertIsNotNone(grant.redeemed_at)
+
     def detail(self, task_id):
         return self.checked(self.owner.get(f"{API}/tasks/{task_id}"), 200)
 
@@ -153,6 +206,7 @@ class RemoteComputeTests(unittest.TestCase):
 
     def test_personal_ownership_platform_permissions_and_cancel(self):
         self.checked(self.other.post(API + "/compute/enrollments", json={"kind": "platform", "name": "denied"}), 403)
+        self.settings.compute_platform_default_allowed = False
         self.checked(self.submit(self.other, dataset_id=self.dataset(self.other)), 403)
         node, headers = self.bind(self.other, "personal")
         visible = self.checked(self.owner.get(API + "/compute/nodes"), 200)
@@ -170,6 +224,53 @@ class RemoteComputeTests(unittest.TestCase):
         self.checked(self.claim(headers), 204)
         self.assertEqual(self.checked(self.other.get(f"{API}/tasks/{queued['id']}"), 200)["error_code"], "TASK_CANCELLED")
         self.assertEqual(self.publisher.calls, 0)
+
+    def test_platform_access_defaults_to_open_and_admin_can_pause_queued_work(self):
+        _, headers = self.bind()
+        users = API + "/compute/platform-users"
+        access = f"{users}/{self.stranger}"
+        self.checked(self.gpu.get(users), 401)
+        self.checked(self.other.get(users), 403)
+        self.checked(self.other.patch(access, json={"allowed": False}), 403)
+        self.checked(self.owner.patch(f"{users}/{self.admin}", json={"allowed": False}), 404)
+        listed = self.checked(self.owner.get(users, params={"username": "STR"}), 200)
+        self.assertEqual(listed, {"users": [{"id": self.stranger, "username": "stranger",
+                                           "display_name": None, "allowed": True}], "has_more": False})
+        self.assertTrue(self.checked(self.other.get(API + "/compute/nodes"), 200)["platform_allowed"])
+
+        dataset = self.dataset(self.other)
+        job = self.checked(self.submit(self.other, dataset_id=dataset), 202)
+        self.assertFalse(self.checked(self.owner.patch(access, json={"allowed": False}), 200)["allowed"])
+        self.assertFalse(self.checked(self.owner.get(users), 200)["users"][0]["allowed"])
+        self.assertFalse(self.checked(self.other.get(API + "/compute/nodes"), 200)["platform_allowed"])
+        self.checked(self.submit(self.other, dataset_id=dataset), 403)
+        self.checked(self.claim(headers), 204)
+        detail = self.checked(self.other.get(f"{API}/tasks/{job['id']}"), 200)
+        self.assertEqual(detail["status"], "QUEUED")
+        self.assertIn("暂停", detail["execution"]["diagnostic"])
+
+        self.assertTrue(self.checked(self.owner.patch(access, json={"allowed": True}), 200)["allowed"])
+        assignment = self.checked(self.claim(headers), 200)
+        self.assertEqual(assignment["snapshot"]["task_id"], job["id"])
+        self.checked(self.owner.patch(access, json={"allowed": False}), 200)
+        self.assertEqual(self.checked(self.claim(headers), 200)["id"], assignment["id"])
+
+    def test_platform_access_keeps_configured_legacy_members_until_explicitly_changed(self):
+        self.settings.compute_platform_user_ids.append(self.stranger)
+        third = TestClient(self.app)
+        self.addCleanup(third.close)
+        third_id = self.account(third, "another-user")
+        nodes = API + "/compute/nodes"
+        self.assertFalse(self.checked(third.get(nodes), 200)["platform_allowed"])
+        self.assertTrue(self.checked(self.other.get(nodes), 200)["platform_allowed"])
+        self.settings.compute_platform_default_allowed = True
+        self.assertTrue(self.checked(third.get(nodes), 200)["platform_allowed"])
+        self.settings.compute_platform_default_allowed = False
+        path = API + "/compute/platform-users"
+        self.checked(self.owner.patch(f"{path}/{third_id}", json={"allowed": True}), 200)
+        self.checked(self.owner.patch(f"{path}/{self.stranger}", json={"allowed": False}), 200)
+        self.assertTrue(self.checked(third.get(nodes), 200)["platform_allowed"])
+        self.assertFalse(self.checked(self.other.get(nodes), 200)["platform_allowed"])
 
     def test_admin_can_reconcile_stopped_personal_execution_without_reading_its_task(self):
         node, token = self.bind(self.other, "personal")
@@ -345,6 +446,60 @@ class RemoteComputeTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_upgrade_existing_compute_database_for_admin_invites(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(_env_file=None, auth_enabled=True, compute_enabled=True,
+                data_dir=root / "data", log_dir=root / "logs")
+            credentials = {"username": "existing-user", "password": "local-fixture-migration-password"}
+            with TestClient(create_app(settings)) as client:
+                user = client.post(API + "/auth/register", json=credentials).json()
+            engine = create_database_engine(settings.resolved_database_url)
+            self.addCleanup(engine.dispose)
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE compute_platform_access")
+                connection.exec_driver_sql("DROP TABLE compute_admin_invites")
+            self.assertEqual(migrate_compute(engine, settings.data_dir)["state"], "ready")
+            completed = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts/migrate_compute.py"),
+                 "--apply", "--services-stopped"],
+                env={**os.environ, "DATA_DIR": str(settings.data_dir), "LOG_DIR": str(settings.log_dir),
+                     "DATABASE_URL": settings.resolved_database_url},
+                capture_output=True, text=True, check=True,
+            )
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["state"], "applied")
+            self.assertEqual(migrate_compute(engine, settings.data_dir)["state"], "current")
+            backup = create_database_engine(f"sqlite:///{result['backup']}")
+            self.addCleanup(backup.dispose)
+            self.assertEqual(migrate_compute(backup, settings.data_dir)["state"], "ready")
+            with TestClient(create_app(settings)) as client:
+                response = client.post(API + "/auth/login", json=credentials)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["id"], user["id"])
+
+    def test_upgrade_with_an_existing_registered_admin_preserves_its_account(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(_env_file=None, auth_enabled=True, compute_enabled=True,
+                data_dir=root / "data", log_dir=root / "logs",
+                compute_admin_invite=SecretStr("d" * 32 + ":012345"))
+            credentials = {"username": "invited-admin", "password": "fixture-migration-password"}
+            with TestClient(create_app(settings)) as client:
+                self.assertEqual(client.post(API + "/auth/register",
+                    json={**credentials, "admin_code": "012345"}).status_code, 201)
+            engine = create_database_engine(settings.resolved_database_url)
+            self.addCleanup(engine.dispose)
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TABLE compute_platform_access")
+            self.assertEqual(migrate_compute(engine, settings.data_dir)["state"], "ready")
+            result = migrate_compute(engine, settings.data_dir, apply=True, services_stopped=True)
+            self.assertTrue(Path(result["backup"]).is_file())
+            self.assertEqual(migrate_compute(engine, settings.data_dir)["state"], "current")
+            with TestClient(create_app(settings)) as client:
+                self.assertEqual(client.post(API + "/auth/login", json=credentials).status_code, 200)
+                self.assertTrue(client.get(API + "/compute/nodes").json()["admin"])
+
     def test_old_database_backup_and_explicit_migration_keep_original_task(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

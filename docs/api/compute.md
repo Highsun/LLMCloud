@@ -8,6 +8,8 @@
 | GET | /compute/nodes | 当前账号可管理的节点、节点库存、平台就绪情况及配额 |
 | POST | /compute/enrollments | 签发个人绑定码，管理员可签发平台绑定码 |
 | PATCH | /compute/nodes/{node_id} | 开放或停止接单，空闲时可撤销或轮换令牌 |
+| GET | /compute/platform-users | 管理员按用户名搜索普通账号及其平台 GPU 使用权限，支持 `username`、`offset` 和 `limit` |
+| PATCH | /compute/platform-users/{user_id} | 管理员用 `{"allowed":true}` 或 `{"allowed":false}` 恢复或暂停普通账号权限 |
 | POST | /compute/reconcile | 管理员用明确的节点及执行 UUID 对账，要求节点离线、已停接单、无归档意图 |
 | POST | /tasks/{task_id}/cancel | 取消本人排队中的远端训练，重复取消返回 204 |
 | POST | /agents/enroll | 消费一次性绑定码并返回节点凭据 |
@@ -24,3 +26,5 @@
 训练和推理可传 `compute_target`，支持 `{"kind":"platform"}` 或 `{"kind":"personal","node_id":"节点 UUID"}`。远端模式下旧训练请求默认平台 GPU，本机模式保留原派发。远端推理省略目标时沿用远端训练的目标，历史本机任务在远端部署上使用平台 GPU。完成的训练永远以自己的模型 ID 与 revision 进行下载审计和推理。任务状态枚举保持五种，任务详情新增可选 `execution`。排队取消保留 `FAILED` 与 `TASK_CANCELLED`，归档成功后状态才变为 `COMPLETED`。[训练 API](tasks.md) · [推理 API](inference.md)
 
 默认关闭远端入口的 [任务 OpenAPI 导出](tasks.openapi.json) 包含共享 DTO。部署后从 `/openapi.json` 取得已启用路由、浏览器会话以及 Agent Bearer 声明。训练请求和回传态样例在 [任务示例目录](../examples/tasks/)。
+
+平台 GPU 默认允许已登录账号提交任务。管理员可保存单个普通账号的权限，权限暂停后平台拒绝其新训练及推理请求，并暂停领取该账号已排队的训练。恢复权限后，仍在排队时限内的原任务可继续领取。节点已领取的执行可以完成及归档。

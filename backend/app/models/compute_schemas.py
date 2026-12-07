@@ -121,6 +121,21 @@ class ComputeOverview(ComputeModel):
     platform_ready: list[CachedRevision]
 
 
+class PlatformAccessChange(ComputeModel):
+    allowed: bool = Field(strict=True)
+
+
+class PlatformUserAccess(PlatformAccessChange):
+    id: UUID4
+    username: str
+    display_name: str | None
+
+
+class PlatformUserPage(ComputeModel):
+    users: list[PlatformUserAccess]
+    has_more: bool
+
+
 class FileDigest(ComputeModel):
     size_bytes: NonNegativeInt
     sha256: Sha256

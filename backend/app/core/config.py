@@ -2,9 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
+import re
 from typing import Literal
 
-from pydantic import Field, UUID4, field_validator, model_validator
+from pydantic import Field, SecretStr, UUID4, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from backend.app.core.task_contract import DEFAULT_MODEL_REVISION
@@ -15,7 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     app_name: str = "LLMCloud"
@@ -39,7 +40,9 @@ class Settings(BaseSettings):
 
     compute_enabled: bool = False
     compute_admin_ids: list[UUID4] = Field(default_factory=list)
+    compute_admin_invite: SecretStr | None = None
     compute_platform_user_ids: list[UUID4] = Field(default_factory=list)
+    compute_platform_default_allowed: bool | None = None
     compute_queue_limit: int = Field(default=24, ge=1, le=1000)
     compute_account_queue_limit: int = Field(default=3, ge=1, le=100)
     compute_account_running_limit: int = Field(default=1, ge=1, le=16)
@@ -61,6 +64,20 @@ class Settings(BaseSettings):
     compute_second_max_seq_length: int = Field(default=512, ge=64, le=2048)
     compute_second_max_batch: int = Field(default=1, ge=1, le=4)
     compute_second_max_steps: int = Field(default=100, ge=1)
+
+    @field_validator("compute_admin_invite")
+    @classmethod
+    def validate_compute_admin_invite(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not re.fullmatch(r"[0-9a-f]{32}:[0-9]{6}", value.get_secret_value()):
+            raise ValueError("Invalid administrator invitation. Use scripts/configure_admin_invite.py")
+        return value
+
+    @property
+    def admin_registration_invite(self) -> tuple[str, str] | None:
+        if self.compute_enabled and self.auth_enabled and self.compute_admin_invite is not None:
+            invite_id, code = self.compute_admin_invite.get_secret_value().split(":", 1)
+            return invite_id, code
+        return None
 
     @model_validator(mode="after")
     def validate_compute(self):

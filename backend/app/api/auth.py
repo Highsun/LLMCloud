@@ -31,6 +31,11 @@ class Credentials(BaseModel):
         return validate_password(value)
 
 
+class RegistrationCredentials(Credentials):
+    admin_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")] | None = Field(
+        default=None, repr=False, json_schema_extra={"writeOnly": True})
+
+
 class PublicUser(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
@@ -99,21 +104,28 @@ async def enabled(request: Request):
 ERRORS = {status: {"model": ErrorResponse} for status in (400, 401, 403, 409, 413, 415, 422, 429, 503)}
 CREDENTIAL_BODY = {"requestBody": {"required": True, "content": {
     "application/json": {"schema": Credentials.model_json_schema()}}}}
+REGISTRATION_BODY = {"requestBody": {"required": True, "content": {
+    "application/json": {"schema": RegistrationCredentials.model_json_schema()}}}}
 PROFILE_BODY = {"requestBody": {"required": True, "content": {
     "application/json": {"schema": ProfileInput.model_json_schema()}}}}
 
 
 @router.get("/config")
-async def config(request: Request):
-    return {"enabled": request.app.state.settings.auth_enabled}
+async def config(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    result = {"enabled": request.app.state.settings.auth_enabled}
+    if result["enabled"] and await run_in_threadpool(request.app.state.auth_service.admin_registration_available):
+        result["admin_registration_enabled"] = True
+    return result
 
 
-@router.post("/register", status_code=201, response_model=PublicUser, dependencies=[Depends(enabled)], responses=ERRORS, openapi_extra=CREDENTIAL_BODY)
+@router.post("/register", status_code=201, response_model=PublicUser, dependencies=[Depends(enabled)],
+             responses=ERRORS, openapi_extra=REGISTRATION_BODY)
 async def register(request: Request):
     parse_query(request)
     await run_in_threadpool(request.app.state.auth_service.throttle, request.client.host if request.client else "unknown")
-    body = await parse_json_body(request, Credentials)
-    return await run_in_threadpool(request.app.state.auth_service.register, body.username, body.password)
+    body = await parse_json_body(request, RegistrationCredentials)
+    return await run_in_threadpool(request.app.state.auth_service.register, body.username, body.password, body.admin_code)
 
 
 @router.post("/login", response_model=PublicUser, dependencies=[Depends(enabled)], responses=ERRORS, openapi_extra=CREDENTIAL_BODY)

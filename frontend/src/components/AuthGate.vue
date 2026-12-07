@@ -6,6 +6,7 @@ import { baseUrl } from "../api";
 
 const checking = ref(true), enabled = ref(false), user = ref(null);
 const mode = ref("login"), username = ref(""), password = ref("");
+const adminRegistration = ref(false), accountType = ref("user"), adminCode = ref("");
 const showPassword = ref(false);
 const pending = ref(false), error = ref("");
 async function authRequest(path, options = {}) {
@@ -29,6 +30,8 @@ async function check() {
   try {
     const config = await authRequest("config");
     enabled.value = config.enabled === true;
+    adminRegistration.value = config.admin_registration_enabled === true;
+    if (!adminRegistration.value) { accountType.value = "user"; adminCode.value = ""; }
     if (enabled.value) {
       try {
         user.value = await authRequest("me");
@@ -61,13 +64,26 @@ function notifyAccountChange() {
 function changedInAnotherTab(event) {
   if (event.key === "llmcloud:account-change") window.location.reload();
 }
+function toggleMode() {
+  mode.value = mode.value === "login" ? "register" : "login";
+  accountType.value = "user";
+  adminCode.value = "";
+  error.value = "";
+}
 async function submit() {
   if (pending.value) return;
   pending.value = true; error.value = "";
   try {
-    const body = JSON.stringify({ username: username.value, password: password.value });
-    if (mode.value === "register") await authRequest("register", { method: "POST", headers: { "Content-Type": "application/json" }, body });
-    const account = await authRequest("login", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const credentials = { username: username.value, password: password.value };
+    const options = { method: "POST", headers: { "Content-Type": "application/json" } };
+    if (mode.value === "register") {
+      const registration = adminRegistration.value && accountType.value === "admin"
+        ? { ...credentials, admin_code: adminCode.value }
+        : credentials;
+      await authRequest("register", { ...options, body: JSON.stringify(registration) });
+      toggleMode();
+    }
+    const account = await authRequest("login", { ...options, body: JSON.stringify(credentials) });
     password.value = ""; rememberAccount(account.id); notifyAccountChange();
     window.location.reload();
   } catch (cause) { error.value = cause.message || "连接失败，请重试。"; }
@@ -103,6 +119,13 @@ onBeforeUnmount(() => { window.removeEventListener("llmcloud:auth-required", exp
           <h1>{{ mode === 'login' ? '登录工作空间' : '创建账户' }}</h1>
           <p>管理自己的数据集、训练任务和模型产物。</p>
         </div>
+        <div v-if="mode === 'register' && adminRegistration" class="auth-field">
+          <label for="auth-account-type">账号类型</label>
+          <select id="auth-account-type" v-model="accountType" :disabled="pending" @change="adminCode = ''">
+            <option value="user">普通用户</option>
+            <option value="admin">算力管理员</option>
+          </select>
+        </div>
         <div class="auth-field">
           <label for="auth-username">用户名</label>
           <input id="auth-username" v-model="username" name="username" autocomplete="username"
@@ -119,11 +142,18 @@ onBeforeUnmount(() => { window.removeEventListener("llmcloud:auth-required", exp
             maxlength="128" :disabled="pending" />
           <small v-if="mode === 'register'">12–128 个字符。请使用独立密码。</small>
         </div>
+        <div v-if="mode === 'register' && adminRegistration && accountType === 'admin'" class="auth-field">
+          <label for="auth-admin-code">管理员注册码</label>
+          <input id="auth-admin-code" v-model="adminCode" type="password" inputmode="numeric"
+            name="admin_code" autocomplete="off" required minlength="6" maxlength="6" pattern="[0-9]{6}"
+            :disabled="pending" />
+          <small>请输入服务器签发的六位一次性数字注册码。</small>
+        </div>
         <p v-if="error" class="notice error-notice" role="alert">{{ error }}</p>
         <button class="button primary full-width" :disabled="pending">{{ pending ? '正在处理…' : mode === 'login' ? '登录' : '注册并登录' }}</button>
         <div class="auth-links">
           <button type="button" class="text-button" :disabled="pending"
-            @click="mode = mode === 'login' ? 'register' : 'login'; error = ''">{{ mode === 'login' ? '没有账户？注册' : '已有账户？登录' }}</button>
+            @click="toggleMode">{{ mode === 'login' ? '没有账户？注册' : '已有账户？登录' }}</button>
           <button type="button" class="text-button" :disabled="pending" @click="check">重新检查连接</button>
         </div>
       </form>

@@ -29,4 +29,7 @@ const unavailable = computed(() => props.modelValue && props.modelValue !== "pla
       </option>
     </optgroup>
   </select>
+  <p v-if="workspace.compute?.platform_allowed === false" class="field-help">
+    当前账号未获平台 GPU 使用权限，请联系管理员。
+  </p>
 </template>

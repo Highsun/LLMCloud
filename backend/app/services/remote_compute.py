@@ -12,9 +12,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.app.core.task_contract import TaskStatus
-from backend.app.models.compute_entities import ComputeEnrollment, ComputeNode, RemoteExecution
+from backend.app.models.compute_entities import (
+    ComputeAdminInvite, ComputeEnrollment, ComputeNode, ComputePlatformAccess, RemoteExecution,
+)
 from backend.app.models.compute_schemas import PROTOCOL_VERSION, ExecutionView, Heartbeat
-from backend.app.models.entities import utcnow
+from backend.app.models.entities import User, utcnow
 from backend.app.models.error_schemas import ApiErrorCode
 from backend.app.services.errors import DatasetServiceError
 from backend.app.services.task_records import execution_spec, transition_time
@@ -71,19 +73,69 @@ class RemoteCompute:
                            getattr(getattr(error, "orig", None), "sqlite_errorname", None))
             raise reject("DATABASE_UNAVAILABLE", "算力状态存储暂不可用。", 503) from None
 
-    def admin(self, user_id):
-        return user_id in {str(value) for value in self.settings.compute_admin_ids}
+    def admin(self, session, user_id):
+        if user_id in {str(value) for value in self.settings.compute_admin_ids}:
+            return True
+        return session.scalar(select(ComputeAdminInvite.id).where(
+            ComputeAdminInvite.redeemed_by == user_id, ComputeAdminInvite.redeemed_at.is_not(None))) is not None
 
-    def platform_allowed(self, user_id):
-        return self.admin(user_id) or user_id in {str(value) for value in self.settings.compute_platform_user_ids}
+    def platform_allowed(self, session, user_id):
+        return self.admin(session, user_id) or self.ordinary_platform_allowed(
+            user_id, session.get(ComputePlatformAccess, user_id))
+
+    def ordinary_platform_allowed(self, user_id, access):
+        if access is not None:
+            return access.allowed
+        legacy_ids = {str(value) for value in self.settings.compute_platform_user_ids}
+        default = self.settings.compute_platform_default_allowed
+        return (not legacy_ids if default is None else default) or user_id in legacy_ids
+
+    def list_platform_users(self, actor_id, username, offset, limit):
+        with self.transaction(write=False) as session:
+            self.require_platform_admin(session, actor_id)
+            invited_admins = select(ComputeAdminInvite.redeemed_by).where(
+                ComputeAdminInvite.redeemed_by.is_not(None), ComputeAdminInvite.redeemed_at.is_not(None))
+            query = select(User, ComputePlatformAccess).outerjoin(
+                ComputePlatformAccess, ComputePlatformAccess.user_id == User.id).where(
+                User.password_hash.is_not(None),
+                User.id.not_in([str(value) for value in self.settings.compute_admin_ids]),
+                User.id.not_in(invited_admins))
+            if username:
+                query = query.where(User.username.startswith(username.lower(), autoescape=True))
+            rows = session.execute(query.order_by(User.username).offset(offset).limit(limit + 1)).all()
+            return {"users": [self.platform_user(user, access) for user, access in rows[:limit]],
+                    "has_more": len(rows) > limit}
+
+    def change_platform_access(self, actor_id, user_id, allowed):
+        user_id = str(user_id)
+        with self.transaction() as session:
+            self.require_platform_admin(session, actor_id)
+            user = session.get(User, user_id)
+            if user is None or user.password_hash is None or self.admin(session, user_id):
+                raise not_found()
+            access = session.get(ComputePlatformAccess, user_id)
+            if access is None:
+                access = ComputePlatformAccess(user_id=user_id, allowed=allowed)
+                session.add(access)
+            else:
+                access.allowed = allowed
+            return self.platform_user(user, access)
+
+    def require_platform_admin(self, session, user_id):
+        if not self.admin(session, user_id):
+            raise reject("ORIGIN_REJECTED", "只有管理员可以管理平台 GPU 使用权限。", 403)
+
+    def platform_user(self, user, access):
+        return dict(id=user.id, username=user.username, display_name=user.display_name,
+                    allowed=self.ordinary_platform_allowed(user.id, access))
 
     def issue(self, user_id, body):
-        if body.kind == "platform" and not self.admin(user_id):
-            raise reject("ORIGIN_REJECTED", "只有管理员可以绑定平台节点。", 403)
         code = token_urlsafe(32)
         now = time()
         expires = now + 600
         with self.transaction() as session:
+            if body.kind == "platform" and not self.admin(session, user_id):
+                raise reject("ORIGIN_REJECTED", "只有管理员可以绑定平台节点。", 403)
             session.query(ComputeEnrollment).filter(ComputeEnrollment.expires_at < now).delete()
             pending = session.scalar(select(func.count()).select_from(ComputeEnrollment).where(
                 ComputeEnrollment.issuer_id == user_id, ComputeEnrollment.consumed_at.is_(None)))
@@ -101,7 +153,7 @@ class RemoteCompute:
             grant = session.get(ComputeEnrollment, secret_hash(body.code))
             if grant is None or grant.consumed_at is not None or grant.expires_at <= time():
                 raise reject("AUTH_REQUIRED", "绑定码无效或已过期。", 401)
-            if grant.kind == "platform" and not self.admin(grant.issuer_id):
+            if grant.kind == "platform" and not self.admin(session, grant.issuer_id):
                 raise reject("AUTH_REQUIRED", "平台绑定授权已失效。", 401)
             grant.consumed_at = time()
             session.add(ComputeNode(id=identifier, kind=grant.kind, owner_id=grant.owner_id,
@@ -133,7 +185,9 @@ class RemoteCompute:
     def overview(self, user_id):
         from backend.app.services.compute_catalog import catalog
         with self.transaction(write=False) as session:
-            admin, allowed = self.admin(user_id), self.platform_allowed(user_id)
+            admin = self.admin(session, user_id)
+            allowed = admin or self.ordinary_platform_allowed(
+                user_id, session.get(ComputePlatformAccess, user_id))
             nodes = list(session.scalars(select(ComputeNode).where(ComputeNode.revoked_at.is_(None))
                                          .order_by(ComputeNode.name, ComputeNode.id)))
             platform = [node for node in nodes if node.kind == "platform"]
@@ -158,11 +212,11 @@ class RemoteCompute:
         with self.transaction() as session:
             node = session.get(ComputeNode, str(node_id))
             if node is None or node.revoked_at is not None or not (
-                    node.owner_id == user_id or (node.kind == "platform" and self.admin(user_id))):
+                    node.owner_id == user_id or (node.kind == "platform" and self.admin(session, user_id))):
                 raise not_found()
             active = self.active(session, node.id)
             if body.stopped_execution_id is not None:
-                if not self.admin(user_id) or node.kind != "platform":
+                if node.kind != "platform" or not self.admin(session, user_id):
                     raise reject("ORIGIN_REJECTED", "只有管理员可以对账平台执行。", 403)
                 self.confirm_stopped(session, node, active, body.stopped_execution_id)
                 active = None
@@ -188,9 +242,9 @@ class RemoteCompute:
             return self.node_view(session, node)
 
     def reconcile(self, user_id, body):
-        if not self.admin(user_id):
-            raise reject("ORIGIN_REJECTED", "只有管理员可以对账已停的执行。", 403)
         with self.transaction() as session:
+            if not self.admin(session, user_id):
+                raise reject("ORIGIN_REJECTED", "只有管理员可以对账已停的执行。", 403)
             node = session.get(ComputeNode, str(body.node_id))
             if node is None:
                 raise not_found()
@@ -236,7 +290,7 @@ class RemoteCompute:
             if node is None:
                 raise not_found()
             return [node]
-        if check_access and not self.platform_allowed(user_id):
+        if check_access and not self.platform_allowed(session, user_id):
             raise reject("ORIGIN_REJECTED", "该账户未获得平台 GPU 使用权限。", 403)
         return list(session.scalars(nodes.where(ComputeNode.kind == "platform")))
 
@@ -315,6 +369,9 @@ class RemoteCompute:
                 return None
             phase = execution.phase
             if execution.state == "queued":
+                if execution.target_kind == "platform" and not self.platform_allowed(session, execution.owner_id):
+                    return ExecutionView(target=self.target(execution), phase=phase,
+                                         diagnostic="管理员已暂停该账户使用平台 GPU。")
                 nodes = self.target_nodes(session, task_target(self.target(execution)),
                                           execution.owner_id, check_access=False)
                 available = [node for node in nodes if self.online(node) and node.accepting]
@@ -358,7 +415,7 @@ class RemoteCompute:
                 RemoteExecution.target_node_id.is_(None) if node.kind == "platform" else
                 RemoteExecution.target_node_id == node.id).order_by(RemoteExecution.created_at, RemoteExecution.id))
             for execution in candidates:
-                if node.kind == "platform" and not self.platform_allowed(execution.owner_id):
+                if node.kind == "platform" and not self.platform_allowed(session, execution.owner_id):
                     continue
                 if self.count(session, RemoteExecution.owner_id == execution.owner_id,
                               RemoteExecution.state.in_(ACTIVE)) >= self.settings.compute_account_running_limit:

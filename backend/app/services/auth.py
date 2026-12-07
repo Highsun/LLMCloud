@@ -11,12 +11,14 @@ from time import monotonic, time
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from backend.app.models.compute_entities import ComputeAdminInvite
 from backend.app.models.entities import AuthSession, User
 from backend.app.models.error_schemas import ApiErrorCode
 from backend.app.services.errors import DatasetServiceError
 
 COOKIE = "llmcloud_session"
 LEGACY_PASSWORD = re.compile(r"([0-9a-f]{32}):([0-9a-f]{64})")
+ADMIN_INVITE_ATTEMPTS = 5
 
 
 def failure(code, message, status):
@@ -84,20 +86,54 @@ class AuthService:
         if denied:
             raise failure(ApiErrorCode.AUTH_RATE_LIMITED, "操作过于频繁，请一分钟后重试。", 429)
 
-    def register(self, username, password):
-        encoded = password_hash(password)
+    def admin_registration_available(self):
+        invite = self.settings.admin_registration_invite
+        if invite is None:
+            return False
+        try:
+            with self.sessions() as session:
+                state = session.get(ComputeAdminInvite, invite[0])
+                return state is None or (state.redeemed_at is None and state.failed_attempts < ADMIN_INVITE_ATTEMPTS)
+        except SQLAlchemyError:
+            raise failure(ApiErrorCode.DATABASE_UNAVAILABLE, "账户存储暂时不可用。", 503) from None
+
+    def register(self, username, password, admin_code=None):
+        invite = self.settings.admin_registration_invite if admin_code is not None else None
+        if admin_code is not None and invite is None:
+            raise failure(ApiErrorCode.INVALID_CREDENTIALS, "管理员注册暂未开放。", 403)
+        correct_code = invite is None or hmac.compare_digest(admin_code, invite[1])
+        encoded = password_hash(password) if correct_code else None
         try:
             with self.sessions.begin() as session:
-                if session.scalar(select(User.id).where(func.lower(User.username) == username)) is not None:
-                    raise failure(ApiErrorCode.USERNAME_UNAVAILABLE, "用户名不可用。", 409)
-                user = User(username=username, password_hash=encoded)
-                session.add(user)
-                session.flush()
-                return public_user(user)
+                state = None
+                if invite is not None:
+                    session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                    state = session.get(ComputeAdminInvite, invite[0])
+                    if state is None:
+                        state = ComputeAdminInvite(id=invite[0], failed_attempts=0)
+                        session.add(state)
+                    if state.redeemed_at is not None:
+                        raise failure(ApiErrorCode.INVALID_CREDENTIALS, "管理员注册码已使用。", 403)
+                    if state.failed_attempts >= ADMIN_INVITE_ATTEMPTS:
+                        raise failure(ApiErrorCode.AUTH_RATE_LIMITED, "尝试次数已用尽，请联系管理员更换注册码。", 429)
+                if not correct_code:
+                    state.failed_attempts += 1
+                else:
+                    if session.scalar(select(User.id).where(func.lower(User.username) == username)) is not None:
+                        raise failure(ApiErrorCode.USERNAME_UNAVAILABLE, "用户名不可用。", 409)
+                    user = User(username=username, password_hash=encoded)
+                    session.add(user)
+                    session.flush()
+                    if state is not None:
+                        state.redeemed_at = time()
+                        state.redeemed_by = user.id
+                    return public_user(user)
         except IntegrityError:
             raise failure(ApiErrorCode.USERNAME_UNAVAILABLE, "用户名不可用。", 409) from None
         except SQLAlchemyError:
             raise failure(ApiErrorCode.DATABASE_UNAVAILABLE, "账户存储暂时不可用。", 503) from None
+        # The failed attempt is committed before rejecting the request.
+        raise failure(ApiErrorCode.INVALID_CREDENTIALS, "管理员注册码不正确。", 401)
 
     def login(self, username, password, old_token=None):
         try:

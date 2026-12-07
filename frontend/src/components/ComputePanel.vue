@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from "vue";
 import { request } from "../api";
-import { formatDate, loadCompute, workspace } from "../workspace";
+import { formatDate, loadCompute, supports, workspace } from "../workspace";
 import ErrorNotice from "./ErrorNotice.vue";
+import PlatformAccessPanel from "./PlatformAccessPanel.vue";
 
 const kind = ref("personal");
 const name = ref("");
@@ -151,5 +152,6 @@ onBeforeUnmount(() => { alive = false; window.clearTimeout(expiry); });
         </div>
       </article>
     </section>
+    <PlatformAccessPanel v-if="status.admin && supports('/compute/platform-users')" />
   </div>
 </template>

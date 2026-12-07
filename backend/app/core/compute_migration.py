@@ -10,9 +10,14 @@ from sqlalchemy import inspect
 from sqlalchemy.dialects.sqlite import dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from backend.app.models.compute_entities import ComputeEnrollment, ComputeNode, RemoteExecution
+from backend.app.models import entities  # noqa: F401 - resolve foreign keys when called by the CLI.
+from backend.app.models.compute_entities import (
+    ComputeAdminInvite, ComputeEnrollment, ComputeNode, ComputePlatformAccess, RemoteExecution,
+)
 
-TABLES = [item.__table__ for item in (ComputeNode, ComputeEnrollment, RemoteExecution)]
+ORIGINAL_TABLES = (ComputeNode.__table__, ComputeEnrollment.__table__, RemoteExecution.__table__)
+INVITE_TABLES = (*ORIGINAL_TABLES, ComputeAdminInvite.__table__)
+TABLES = (*INVITE_TABLES, ComputePlatformAccess.__table__)
 
 
 def plan(connection):
@@ -21,15 +26,19 @@ def plan(connection):
         return "not_initialized"
     if not {"users", "datasets", "training_tasks", "auth_sessions"}.issubset(present):
         return "unsupported"
-    remote = present & {table.name for table in TABLES}
-    if not remote:
-        return "ready"
+    expected = {table.name for table in TABLES}
+    remote = present & expected
+    known_versions = ({table.name for table in version} for version in (ORIGINAL_TABLES, INVITE_TABLES, TABLES))
+    if remote and remote not in known_versions:
+        return "unsupported"
     for table in TABLES:
+        if table.name not in remote:
+            continue
         columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table.name})")}
         indexes = {row[1] for row in connection.execute(f"PRAGMA index_list({table.name})")}
         if columns != set(table.columns.keys()) or not {index.name for index in table.indexes} <= indexes:
             return "unsupported"
-    return "current"
+    return "current" if remote == expected else "ready"
 
 
 def require_compute_schema(connection):
@@ -60,7 +69,10 @@ def migrate_compute(engine, data_dir, *, apply=False, services_stopped=False):
         try:
             if plan(connection) != "ready":
                 raise RuntimeError("Schema changed during migration")
+            present = {name for name, in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for table in TABLES:
+                if table.name in present:
+                    continue
                 connection.execute(str(CreateTable(table).compile(dialect=dialect())))
                 for index in table.indexes:
                     connection.execute(str(CreateIndex(index).compile(dialect=dialect())))

@@ -1,5 +1,9 @@
 # LLMCloud 八周项目规划
 
+## 2026-12-07 阿里云预览与算力交接
+
+普通账户已通过阿里云受限预览提交两步微调，由本地 RTX 3060 平台节点执行并在云端归档。管理员可在网页按账号管理平台 GPU 使用权限。域名备案完成后，队友按[上线交接](autodl-remote-compute-handoff.md#备案完成后的队友接续)绑定 AutoDL 平台节点，验证正式 HTTPS、微调与下载、释放实例后访问及换机重载。
+
 ## 2026-12-06 AutoDL 扩展
 
 [AutoDL 评审方案](autodl-remote-compute-development.md)由当前功能分支实施，队友负责上线及云端验收。平台与个人 Agent、0.5B 本机 GPU 实测、归档恢复和待验范围见[本地开发验证](worklogs/2026-12-06-autodl-remote-compute.md)及[上线交接](autodl-remote-compute-handoff.md)。1.5B 在目标 GPU 实验和重载通过后方可发布。

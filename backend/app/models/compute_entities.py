@@ -38,6 +38,22 @@ class ComputeEnrollment(Base):
     consumed_at: Mapped[float | None] = mapped_column(Float)
 
 
+class ComputeAdminInvite(Base):
+    __tablename__ = "compute_admin_invites"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    redeemed_at: Mapped[float | None] = mapped_column(Float)
+    redeemed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), unique=True)
+
+
+class ComputePlatformAccess(Base):
+    __tablename__ = "compute_platform_access"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    allowed: Mapped[bool] = mapped_column(Boolean)
+
+
 class RemoteExecution(Base):
     __tablename__ = "remote_executions"
     __table_args__ = (
