@@ -6,10 +6,16 @@
 
 1. 域名备案完成后，为域名配置 DNS、TLS 和 Nginx，按下文检查正式入口和代理上传限制。启动阿里云的 `llmcloud-cpu.service` 和 Nginx，浏览器及 AutoDL 主机都要能通过正式 HTTPS 访问 `/api/v1/health` 与 `/openapi.json`。AutoDL Agent 使用这个 HTTPS 站点地址。
 2. 在 AutoDL 创建带持久盘的 GPU 实例，检出与 CPU 服务相同的功能版本，安装锁定训练依赖。按[下文命令](#autodl-agent-和模型缓存)准备并校验固定 revision 的 Qwen2.5-0.5B-Instruct。先通过 CUDA 探测和模型缓存检查，再在网页开放接单。
-3. 用算力管理员登录网站，打开「GPU 算力」，填可识别的节点名称，如 `AutoDL-测试卡-01`，类型选「平台节点」，生成一次性**节点绑定码**。用 AutoDL 的运行账号执行 `bash scripts/start_compute_agent.sh enroll`，在隐藏输入提示中粘贴绑定码，再执行 `bash scripts/start_compute_agent.sh run`。续用原节点时，从原持久盘读取 Agent 状态目录并直接运行 `run`。
+3. 用算力管理员登录网站，打开「GPU 算力」，填可识别的节点名称，如 `AutoDL-测试卡-01`，类型选「平台节点」。在 GPU 主机的 LLMCloud 目录粘贴「复制接入命令」得到的命令。看到绑定提示后，在页面生成并复制一次性**节点绑定码**，回终端粘贴。绑定成功后 Agent 会立即启动。下次使用同一状态目录和同一站点地址，运行原命令即可恢复连接。
 4. 在「平台节点管理」刷新，确认节点在线、GPU 型号和显存符合预期，模型列表包含正确的 Qwen revision，再点「开放接单」。已登录的普通账号默认有权使用平台 GPU。管理员可在「平台 GPU 用户权限」搜索账号并暂停或恢复权限。
 5. 用独立的普通账号上传小型 JSONL，在「配置微调」选择 Qwen2.5-0.5B-Instruct 和「平台 GPU」，提交短任务。两步冒烟可用 16 行格式样例，训练轮数 1、批次 1、梯度累积 8、最大序列长度 128、日志步数 1。记录任务和执行 UUID，核对平台节点实际领取、两点 Loss、训练日志、中央归档和浏览器 Adapter 下载。
 6. 结束时先停止节点接单，等任务回传归档且页面显示「可以关机或释放」，再停 Agent 和测试实例。保留中央数据库、产物、日志和配置。后续按[云端验收顺序](#云端验收顺序)补 HTTPS 断线续传、释放后下载、换机重载和备份恢复证据。
+
+### 2026-12-08 快捷接入与训练时钟验证
+
+- 正式 HTTPS 的「GPU 算力」页面分别提供「复制接入命令」和「复制绑定码」。接入命令只包含站点地址，首次成功绑定后直接启动 Agent。回环 SSH 预览提供「复制绑定码」。Windows 本机测试可用本机启动器恢复预览和既有节点。
+- 上一轮 WSL 任务在 12 步训练完成后遇到指标时间倒退，未通过独立产物校验。GPU 执行端现在从训练开始时的 UTC 锚点和单调计时产生日志、指标与清单时间，仍由原审计器检查产物。更新 GPU 主机代码并重启 Agent 后生效。以原 96 行测试数据和同一训练配置在 RTX 3060 本地复测，12/12 步用时 26.39 秒，12 个文件、96 个 LoRA 张量通过独立审计。
+- 浏览器已验证 HTTPS 接入命令、单独复制绑定码和回环预览行为。Linux 接入入口已覆盖首次注册、失败停止、凭据复用及旧命令兼容。正式域名及 AutoDL 上机验证按上面的顺序执行。
 
 ### 2026-12-07 已验证范围
 
@@ -97,16 +103,16 @@
      --cache-dir "$HF_HUB_CACHE" --gpu
    ```
 
-3. 在「GPU 算力」页面签发平台或个人绑定码。登录 GPU 主机，用运行账户执行绑定，按终端提示输入一次性码。绑定码有效 10 分钟。
+3. 在 GPU 主机用运行账户执行接入命令。已有节点继续使用原来的 `LLMCLOUD_AGENT_DIR`。新节点可省略这个变量，程序会按 HTTPS 站点在 `${XDG_DATA_HOME:-$HOME/.local/share}/llmcloud/agents/` 下建立独立状态目录。AutoDL 上指定持久盘位置便于实例重启后恢复。
 
    ```bash
-   export LLMCLOUD_SERVER=https://llmcloud.example.org
    export LLMCLOUD_AGENT_DIR=/srv/llmcloud-gpu/agent
    export LLMCLOUD_GPU_LOCK_DIR=/srv/llmcloud-gpu/gpu0
    export HF_HUB_CACHE=/srv/llmcloud-gpu/hub
-   bash scripts/start_compute_agent.sh enroll
-   bash scripts/start_compute_agent.sh run
+   bash scripts/start_compute_agent.sh connect https://llmcloud.example.org
    ```
+
+   首次连接时回到「GPU 算力」页面生成并复制绑定码，在终端隐藏输入提示中粘贴。绑定码有效 10 分钟。使用相同目录再次运行接入命令会复用凭据。需要单独绑定或由 systemd 启动时，可继续使用原有的 `enroll` 与 `run`。
 
    Agent 目录需属于运行账户且权限为 `0700`，凭据为目录下的 `credentials.json`，权限为 `0600`。管理员在节点在线并显示正确的模型 revision 后开启平台接单。启用 systemd 的环境参考 [Agent 服务模板](../deploy/autodl-agent.service.example)。普通 AutoDL 容器可用现有的 `tmux` 会话或进程管理器执行同一入口，重启 Agent 时继续使用原状态目录。令牌轮换前停止接单并排空节点，停 Agent 后用页面一次性显示的新凭据更新私有凭据文件，再重启并检查心跳。镜像只保存环境和程序，绑定信息及工作目录留在镜像之外。[AutoDL 实例环境](https://api.autodl.com/docs/env/) · [保存镜像](https://www.autodl.com/docs/save_image/)
 

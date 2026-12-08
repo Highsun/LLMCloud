@@ -11,9 +11,13 @@ const grant = ref(null);
 const rotated = ref(null);
 const error = ref(null);
 const busy = ref(false);
+const copyFeedback = ref("");
 const reconcile = ref(null);
 const confirmed = ref(false);
 const status = computed(() => workspace.compute);
+const linuxCommand = /^https:\/\/[a-z0-9.[\]:-]+$/i.test(window.location.origin)
+  ? `bash scripts/start_compute_agent.sh connect '${window.location.origin}'`
+  : "";
 let expiry;
 let alive = true;
 
@@ -30,11 +34,21 @@ function issue() {
   return act(async () => {
     const response = await request("/compute/enrollments", { method: "POST", body: { kind: kind.value, name: name.value.trim() } });
     if (!alive) return;
+    copyFeedback.value = "";
     window.clearTimeout(expiry);
     grant.value = response;
     expiry = window.setTimeout(() => { grant.value = null; }, Math.max(0, response.expires_at * 1000 - Date.now()));
     name.value = "";
   });
+}
+
+async function copy(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    copyFeedback.value = `已复制${label}。`;
+  } catch {
+    copyFeedback.value = `请选中${label}后手动复制。`;
+  }
 }
 
 function change(node, body) {
@@ -84,14 +98,27 @@ onBeforeUnmount(() => { alive = false; window.clearTimeout(expiry); });
         </div>
         <div><button class="button primary" type="submit" :disabled="busy || !name.trim()">生成一次性绑定码</button></div>
       </form>
-      <div v-if="grant" class="notice" role="status">
+      <div v-if="linuxCommand" class="notice">
         <div>
-          <p>请在 GPU 主机运行 Agent 的 <code>enroll</code> 命令，并在提示时输入此码。</p>
-          <code class="mono">{{ grant.code }}</code>
-          <p class="field-help">有效期至 {{ formatDate(grant.expires_at * 1000) }}，仅可使用一次。</p>
-          <button class="text-button" @click="grant = null">隐藏绑定码</button>
+          <p>在已准备好模型的 GPU 主机上，进入 LLMCloud 目录运行接入命令。首次连接时，按终端提示输入绑定码。</p>
+          <code class="mono">{{ linuxCommand }}</code>
+          <div class="detail-actions">
+            <button type="button" class="button secondary" @click="copy(linuxCommand, '接入命令')">复制接入命令</button>
+          </div>
         </div>
       </div>
+      <div v-if="grant" class="notice" role="status">
+        <div>
+          <p>在 GPU 主机的绑定提示中粘贴此码。</p>
+          <code class="mono">{{ grant.code }}</code>
+          <p class="field-help">有效期至 {{ formatDate(grant.expires_at * 1000) }}，仅可使用一次。</p>
+          <div class="detail-actions">
+            <button type="button" class="button secondary" @click="copy(grant.code, '绑定码')">复制绑定码</button>
+            <button type="button" class="text-button" @click="grant = null">隐藏绑定码</button>
+          </div>
+        </div>
+      </div>
+      <p v-if="copyFeedback" class="field-help" role="status">{{ copyFeedback }}</p>
       <div v-if="rotated" class="notice" role="status">
         <div>
           <p>请在 Agent 已停止时，用以下凭据替换其私有凭据文件，然后重新启动。</p>
