@@ -1,7 +1,7 @@
 """CPU failure/lifecycle checks. No mocked run is evidence of real GPU training."""
 
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from trainer.cli import main
 from trainer.contracts import TrainRequest, TrainingError, TrainingFailure
-from trainer.events import MetricWriter
+from trainer.events import MetricWriter, RunClock
 from trainer.run_storage import finish, resolve_request, snapshot
 from trainer.train import train
 
@@ -54,6 +54,23 @@ class TrainingExecutionTests(unittest.TestCase):
         self.emit(writer, step=2)
         self.emit(writer, step=2, kind="eval")
         self.assertEqual(len(stream.getvalue().splitlines()), 3)
+
+    def test_metric_timeline_survives_wall_clock_rollback(self):
+        started = datetime(2026, 12, 8, 7, 44, tzinfo=timezone.utc)
+        with patch("trainer.events.datetime") as wall, \
+                patch("trainer.events.monotonic", side_effect=[100.0, 108.0, 109.0, 112.0]):
+            wall.now.return_value = started
+            clock = RunClock()
+            writer = MetricWriter(io.StringIO(), clock=clock)
+            first = self.emit(writer)
+            wall.now.return_value = started - timedelta(seconds=12)
+            second = self.emit(writer, step=2)
+            finished, elapsed = clock.sample()
+        self.assertEqual(first.recorded_at, started + timedelta(seconds=8))
+        self.assertEqual(second.recorded_at, started + timedelta(seconds=9))
+        self.assertEqual(finished, started + timedelta(seconds=12))
+        self.assertEqual(elapsed, 12.0)
+        wall.now.assert_called_once_with(timezone.utc)
 
     def test_metric_order_total_and_nonfinite_are_rejected_without_append(self):
         for update in ({"step": 1}, {"step": 1, "kind": "eval"}, {"step": 2, "total_steps": 3}, {"step": 2, "loss": float("nan")}):

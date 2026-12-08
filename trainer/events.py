@@ -1,6 +1,7 @@
 """CPU-only ordered metric writer; the callback observes already-flushed events."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 from pydantic import ValidationError
 
@@ -11,9 +12,25 @@ def fail(code, stage, message, *, cause=None):
     raise TrainingError(TrainingFailure(code=code, stage=stage, message=message)) from cause
 
 
+class RunClock:
+    """Keep one UTC timeline for a run even if the system clock moves."""
+
+    def __init__(self, *, started_at=None, started_clock=None):
+        self.started_at = datetime.now(timezone.utc) if started_at is None else started_at
+        self.started_clock = monotonic() if started_clock is None else started_clock
+
+    def sample(self):
+        elapsed = monotonic() - self.started_clock
+        return self.started_at + timedelta(seconds=elapsed), elapsed
+
+    def now(self):
+        return self.sample()[0]
+
+
 class MetricWriter:
-    def __init__(self, stream, on_progress=None):
+    def __init__(self, stream, on_progress=None, *, clock=None):
         self.stream, self.on_progress = stream, on_progress
+        self.clock = RunClock() if clock is None else clock
         self.total_steps = None
         self.last = {}
         self.last_step = 0
@@ -22,7 +39,7 @@ class MetricWriter:
         try:
             event = TrainingProgress(kind=kind, step=step, total_steps=total_steps, loss=loss,
                                      learning_rate=learning_rate, epoch=epoch,
-                                     recorded_at=datetime.now(timezone.utc))
+                                     recorded_at=self.clock.now())
             previous = self.last.get(kind)
             if ((self.total_steps is not None and total_steps != self.total_steps)
                     or step < self.last_step or (previous is not None and step <= previous.step)):

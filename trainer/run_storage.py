@@ -1,18 +1,16 @@
 """Run configuration and publication after the shared CPU artifact audit."""
 
-from datetime import datetime, timezone
 from importlib.metadata import version
 import os
 from pathlib import Path
 import platform
-import time
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from trainer.contracts import RunEnvironment, TrainRequest, TrainingManifest, TrainingSnapshot, TrainingSummary
 from trainer.artifacts import inventory, sha256, validate_bundle
-from trainer.events import fail
+from trainer.events import RunClock, fail
 from trainer.model_cache import PROJECT_ROOT
 from trainer.code_provenance import code_identity
 
@@ -70,15 +68,19 @@ def finish(request, prepared, cached, execution, env, started_at, started_clock)
     try:
         if (root / "manifest.json").exists() or (root / "manifest.json").is_symlink():
             raise ValueError("Success marker already exists")
+        clock = RunClock(started_at=started_at, started_clock=started_clock)
+        artifacts = inventory(root)
+        finished_at, elapsed = clock.sample()
         manifest = TrainingManifest(**snapshot(request).model_dump(), tokenizer_revision=request.model_revision,
             chat_template_sha256=cached.manifest.chat_template_sha256, train_dataset=prepared.train.summary,
             validation_dataset=prepared.validation.summary if prepared.validation else None, environment=env,
-            started_at=started_at, finished_at=datetime.now(timezone.utc),
-            summary=TrainingSummary(**execution, elapsed_seconds=time.monotonic() - started_clock), artifacts=inventory(root))
+            started_at=started_at, finished_at=finished_at,
+            summary=TrainingSummary(**execution, elapsed_seconds=elapsed), artifacts=artifacts)
         verified = validate_bundle(root, manifest)
         # Audit time belongs to the run duration; model/metric content is unchanged.
-        manifest = manifest.model_copy(update={"finished_at": datetime.now(timezone.utc),
-            "summary": manifest.summary.model_copy(update={"elapsed_seconds": time.monotonic() - started_clock})})
+        finished_at, elapsed = clock.sample()
+        manifest = manifest.model_copy(update={"finished_at": finished_at,
+            "summary": manifest.summary.model_copy(update={"elapsed_seconds": elapsed})})
         publish_manifest(root, manifest)
         return verified.result
     except Exception as error:

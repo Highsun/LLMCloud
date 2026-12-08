@@ -1,16 +1,14 @@
 """CPU-importable public training boundary; CLI and future Worker share train()."""
 
 from collections.abc import Callable
-from datetime import datetime, timezone
 import json
 import gc
 import os
 import sys
-import time
 import traceback
 
 from trainer.contracts import TrainRequest, TrainResult, TrainingProgress, TrainingError, TrainingFailure
-from trainer.events import MetricWriter, fail
+from trainer.events import MetricWriter, RunClock, fail
 from trainer.model_cache import verify_model_cache
 from trainer.preprocessing import load_training_tokenizer, prepare_training_data
 from trainer.run_storage import environment, finish, resolve_request, snapshot, write_json
@@ -21,7 +19,7 @@ def train(
     on_progress: Callable[[TrainingProgress], None] | None = None,
 ) -> TrainResult:
     """Perform one isolated CUDA LoRA run, publishing success only after saving."""
-    started_at, started_clock = datetime.now(timezone.utc), time.monotonic()
+    clock = RunClock()
     request = resolve_request(request)
     if on_progress is not None and not callable(on_progress):
         fail("INVALID_REQUEST", "preflight", "on_progress 必须为可调用对象。")
@@ -37,7 +35,7 @@ def train(
             log_owned = True
             def log(stage, **fields):
                 try:
-                    log_stream.write(json.dumps({"recorded_at": datetime.now(timezone.utc).isoformat(),
+                    log_stream.write(json.dumps({"recorded_at": clock.now().isoformat(),
                                                  "stage": stage, **fields}, ensure_ascii=False, allow_nan=False) + "\n")
                     log_stream.flush()
                 except (OSError, ValueError) as error:
@@ -59,9 +57,10 @@ def train(
             except Exception as error:
                 fail("MODEL_LOAD_FAILED", "model_loading", "无法读取训练依赖、GPU 或代码环境。", cause=error)
             with (request.output_dir / "metrics.jsonl").open("x", encoding="utf-8") as stream:
-                execution = execute(request, cached, tokenizer, prepared, MetricWriter(stream, on_progress), log)
+                execution = execute(request, cached, tokenizer, prepared,
+                                    MetricWriter(stream, on_progress, clock=clock), log)
             log("training_and_save_finished", completed_steps=execution["completed_steps"])
-        return finish(request, prepared, cached, execution, env, started_at, started_clock)
+        return finish(request, prepared, cached, execution, env, clock.started_at, clock.started_clock)
     except Exception as error:
         if isinstance(error, TrainingError):
             failure = error.failure.model_copy(update={"task_id": request.task_id})
@@ -87,7 +86,7 @@ def train(
         if log_owned:
             try:
                 with request.log_path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps({"recorded_at": datetime.now(timezone.utc).isoformat(),
+                    stream.write(json.dumps({"recorded_at": clock.now().isoformat(),
                                              "stage": "failed", "failure": failure.model_dump(mode="json"),
                                              "diagnostic": diagnostic}, ensure_ascii=False) + "\n")
             except OSError:
