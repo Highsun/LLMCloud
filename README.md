@@ -8,11 +8,13 @@
 
 ## 当前开发方式与跨机器接续
 
-当前以[2026-11-15最新进度](docs/project-status-2026-11-15.md)接续：用户已授权在E盘WSL2 Ubuntu/RTX3060 Laptop 6GB做本地功能与GPU验证，D盘只存说明和小型证据，上线前再做云部署回归。Mac仍只做代码/轻量CPU工作；2026-11-06的仅云端迁移安排与[continue.md](continue.md)正文保留为历史，不覆盖后续授权。clone不包含全部数据/模型/证据；原私有归档与恢复方式见[迁移说明](docs/cloud-migration.md)和[恢复步骤](docs/migration-restore.md)。未宣称云端已部署，也不据本次整理删除旧证据或唯一副本。
+2026-12-15 复查确认，[LLMCloud 微调工作台](https://llmcloud.xyz/) 的首页、健康接口和 OpenAPI 文档均可通过公网 HTTPS 访问。证书自动续期仍待复测，AutoDL 实机验收尚未完成。接续请看[上线交接](docs/autodl-remote-compute-handoff.md)和[公网验证记录](docs/worklogs/2026-12-15-https-rollout.md)。
+
+本地验证使用 E 盘 WSL2 与 RTX 3060 Laptop 6 GB，D 盘保存说明和小型证据。克隆仓库不包含全部数据、模型和证据。历史安排见[阶段进度](docs/project-status-2026-11-15.md)、[迁移说明](docs/cloud-migration.md)和[恢复步骤](docs/migration-restore.md)。
 
 ## 一、当前进度
 
-**当前开发基线为 `main`。** 主线包含数据管理、LoRA 训练、指标与日志、Adapter 下载、对比推理和用户中心。整合沿用队友已实测的 GPU 容器版本，接下来以主线进行最后一轮本地 GPU 联调和 UI 优化。M3/M4 沿用已交付的实测证据，省略单独的异步复核。
+**远程算力与部署工作在 `feature/autodl-remote-compute` 分支接续。** 主线包含数据管理、LoRA 训练、指标与日志、Adapter 下载、对比推理和用户中心。M3/M4 沿用已交付的实测证据，省略单独的异步复核。
 
 [M5故障验收](docs/testing/m5-completion-2026-11-15.md)记录真实90秒超时、GPU恢复及120秒浏览器等待。[登录、用户中心与数据库迁移](docs/authentication.md)、[受限部署](docs/deployment.md)、[业务演示结果](docs/testing/m5-demo-results-2026-11-15.json)和[课程报告、PPT与脚本](docs/course/README.md)均已纳入主线。
 

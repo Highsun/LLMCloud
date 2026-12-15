@@ -1,5 +1,9 @@
 # LLMCloud 八周项目规划
 
+## 2026-12-15 公网 HTTPS
+
+阿里云站点首页、健康接口、OpenAPI 和域名跳转已通过[公网检查](worklogs/2026-12-15-https-rollout.md)。下一步复测 Certbot 续期，并按[上线交接](autodl-remote-compute-handoff.md)从 AutoDL 主机验证连通性、短训练、中央归档和实例释放后的恢复能力。
+
 ## 2026-12-08 GPU 节点快捷接入
 
 GPU 页面可复制 HTTPS 接入命令和一次性绑定码。Linux Agent 首次绑定后自动启动，重启时复用已有凭据。WSL 训练日志、指标和清单共用单调时间线，时钟回拨专项验证和 RTX 3060 实际 12 步复测通过。队友在正式 HTTPS 可用后按[最新交接](autodl-remote-compute-handoff.md#备案完成后的队友接续)接入 AutoDL。

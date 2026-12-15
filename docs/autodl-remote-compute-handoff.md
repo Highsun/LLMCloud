@@ -4,7 +4,9 @@
 
 ## 备案完成后的队友接续
 
-1. 域名备案完成后，为域名配置 DNS、TLS 和 Nginx，按下文检查正式入口和代理上传限制。启动阿里云的 `llmcloud-cpu.service` 和 Nginx，浏览器及 AutoDL 主机都要能通过正式 HTTPS 访问 `/api/v1/health` 与 `/openapi.json`。AutoDL Agent 使用这个 HTTPS 站点地址。
+2026-12-15 已从公网确认 [https://llmcloud.xyz](https://llmcloud.xyz/) 可访问。首次模拟续期遇到备案拦截，后续公网复查未再看到拦截页。请按[验证记录](worklogs/2026-12-15-https-rollout.md)在服务器复测续期，保留现有站点配置和数据。
+
+1. 在浏览器和 AutoDL 主机分别确认 `https://llmcloud.xyz/api/v1/health` 与 `https://llmcloud.xyz/openapi.json` 可访问。Agent 使用主站地址 `https://llmcloud.xyz`。在真实上传流程检查代理大小限制。
 2. 在 AutoDL 创建带持久盘的 GPU 实例，检出与 CPU 服务相同的功能版本，安装锁定训练依赖。按[下文命令](#autodl-agent-和模型缓存)准备并校验固定 revision 的 Qwen2.5-0.5B-Instruct。先通过 CUDA 探测和模型缓存检查，再在网页开放接单。
 3. 用算力管理员登录网站，打开「GPU 算力」，填可识别的节点名称，如 `AutoDL-测试卡-01`，类型选「平台节点」。在 GPU 主机的 LLMCloud 目录粘贴「复制接入命令」得到的命令。看到绑定提示后，在页面生成并复制一次性**节点绑定码**，回终端粘贴。绑定成功后 Agent 会立即启动。下次使用同一状态目录和同一站点地址，运行原命令即可恢复连接。
 4. 在「平台节点管理」刷新，确认节点在线、GPU 型号和显存符合预期，模型列表包含正确的 Qwen revision，再点「开放接单」。已登录的普通账号默认有权使用平台 GPU。管理员可在「平台 GPU 用户权限」搜索账号并暂停或恢复权限。
