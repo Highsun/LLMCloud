@@ -3,10 +3,10 @@
 from datetime import datetime, timezone
 import math
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
-    AwareDatetime, BaseModel, ConfigDict, Field, UUID4,
+    AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, UUID4,
     field_serializer, field_validator, model_validator,
 )
 
@@ -19,13 +19,33 @@ from trainer.contracts import BaseModelId, ContractModel, NonNegativeInt, Positi
 from trainer.lora_config import TrainingConfig
 
 
+def normalize_task_name(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value):
+            raise ValueError("Task name must be a single line")
+        return value or None
+    return value
+
+
+TaskName = Annotated[Annotated[str, Field(max_length=80)] | None, BeforeValidator(normalize_task_name)]
+
+
+class TaskRename(ContractModel):
+    name: TaskName
+
+
 class TaskCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    name: TaskName = None
     dataset_id: UUID4
     base_model: BaseModelId = "Qwen/Qwen2.5-0.5B-Instruct"
     config: TrainingConfig = Field(default_factory=TrainingConfig)
     compute_target: ComputeTarget | None = None
+
+
+RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 
 
 class TaskListQuery(BaseModel):
@@ -34,6 +54,31 @@ class TaskListQuery(BaseModel):
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=DEFAULT_TASK_PAGE_SIZE, ge=1, le=MAX_TASK_PAGE_SIZE)
     status: TaskStatus | None = None
+    q: TaskName = Field(default=None, description="Literal substring of a task name or UUID")
+    created_from: AwareDatetime | None = Field(default=None, description="Inclusive creation time (RFC 3339)")
+    created_before: AwareDatetime | None = Field(default=None, description="Exclusive creation time (RFC 3339)")
+
+    @field_validator("created_from", "created_before", mode="before")
+    @classmethod
+    def check_timestamp(cls, value):
+        if value is not None and not isinstance(value, datetime):
+            if not isinstance(value, str) or not RFC3339.fullmatch(value):
+                raise ValueError("Expected an RFC 3339 timestamp with timezone")
+        return value
+
+    @field_validator("created_from", "created_before")
+    @classmethod
+    def as_utc(cls, value):
+        try:
+            return value.astimezone(timezone.utc) if value is not None else None
+        except OverflowError as error:
+            raise ValueError("Time outside UTC range") from error
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if self.created_from and self.created_before and self.created_from >= self.created_before:
+            raise ValueError("Expected a non-empty creation time range")
+        return self
 
     @field_validator("page", "page_size", mode="before")
     @classmethod
@@ -52,6 +97,7 @@ class TaskSubmissionHeaders(BaseModel):
 
 
 class TaskSummary(ContractModel):
+    name: TaskName = None
     id: UUID4
     dataset_id: UUID4
     base_model: BaseModelId
@@ -76,7 +122,7 @@ class TaskSummary(ContractModel):
             return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
         if not isinstance(value, str):
             raise ValueError("Expected an RFC 3339 timestamp")
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+        if not RFC3339.fullmatch(value):
             raise ValueError("Expected an RFC 3339 timestamp with timezone")
         return value
 

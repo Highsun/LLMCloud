@@ -74,12 +74,15 @@ class TaskContractTests(unittest.TestCase):
                 TaskSubmissionHeaders.model_validate(invalid)
 
     def test_query_filters_and_pagination_validation(self):
-        self.assertEqual(TaskListQuery().model_dump(), {"page": 1, "page_size": 20, "status": None})
+        self.assertEqual(TaskListQuery().model_dump(), {"page": 1, "page_size": 20, "status": None,
+            "q": None, "created_from": None, "created_before": None})
         for status in TaskStatus:
             query = TaskListQuery(page="2", page_size="100", status=status.value)
             self.assertEqual((query.page, query.page_size, query.status), (2, 100, status))
         for invalid in ({"page": 0}, {"page": True}, {"page": 1.5}, {"page_size": 101},
                         {"page_size": False}, {"status": "ALL"}, {"status": "running"},
+                        {"q": "长" * 81}, {"created_from": "1234567890"}, {"created_before": "2026-12-17T12:00:00"},
+                        {"created_from": "2026-12-17T08:00:00+08:00", "created_before": "2026-12-17T00:00:00Z"},
                         {"sort": "asc"}):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 TaskListQuery.model_validate(invalid)
@@ -301,7 +304,7 @@ assert LegacyCreate is TaskCreate
         from backend.app.main import create_app
         paths = create_app(Settings(_env_file=None)).openapi()["paths"]
         self.assertEqual(set(paths["/api/v1/tasks"]), {"post", "get"})
-        self.assertEqual(set(paths["/api/v1/tasks/{task_id}"]), {"get"})
+        self.assertEqual(set(paths["/api/v1/tasks/{task_id}"]), {"get", "patch"})
         self.assertEqual(set(paths["/api/v1/tasks/{task_id}/metrics"]), {"get"})
         self.assertEqual(set(paths["/api/v1/tasks/{task_id}/logs"]), {"get"})
         self.assertEqual(set(paths["/api/v1/tasks/{task_id}/adapter"]), {"get"})

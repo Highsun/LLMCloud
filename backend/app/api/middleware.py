@@ -70,6 +70,9 @@ class APIErrorMiddleware:
             await send(message)
 
         json_limits = {self.task_path: MAX_TASK_BODY_BYTES, self.inference_path: MAX_INFERENCE_BODY_BYTES}
+        is_task_patch = scope["method"] == "PATCH" and self.task_path and path.startswith(f"{self.task_path}/")
+        if is_task_patch:
+            json_limits[path] = MAX_TASK_BODY_BYTES
         if self.auth_path:
             json_limits.update({f"{self.auth_path}/{action}": MAX_TASK_BODY_BYTES for action in ("register", "login", "logout", "me")})
         is_compute_json = self.compute_prefix is not None and (
@@ -80,7 +83,7 @@ class APIErrorMiddleware:
 
         def too_large():
             if is_json:
-                label = "任务" if path == self.task_path else "推理" if is_inference else "账户"
+                label = "任务" if path == self.task_path or is_task_patch else "推理" if is_inference else "账户"
                 return DatasetServiceError(ApiErrorCode.REQUEST_TOO_LARGE, f"{label}请求正文超过允许大小。", 413,
                     [detail(["body"], "request_too_large", f"{label} JSON 请求正文不能超过 64 KiB。")])
             return DatasetServiceError(

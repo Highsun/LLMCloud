@@ -34,6 +34,7 @@ export const workspace = reactive({
   taskLoading: false,
   taskPage: 1,
   taskStatus: "ALL",
+  taskSearch: {},
   taskPagination: null,
 });
 
@@ -99,6 +100,13 @@ export function cancelTaskRequest() {
   workspace.taskLoading = false;
 }
 
+export function searchTasks(filters = {}) {
+  workspace.taskSearch = filters;
+  workspace.taskPagination = null;
+  workspace.tasks = null;
+  return loadTasks(1);
+}
+
 export function selectTaskStatus(status) {
   return loadTasks(1, status);
 }
@@ -139,6 +147,9 @@ export async function loadTasks(
       page_size: String(TASK_PAGE_SIZE),
     });
     if (status !== "ALL") query.set("status", status);
+    for (const key of ["q", "created_from", "created_before"]) {
+      if (workspace.taskSearch[key]) query.set(key, workspace.taskSearch[key]);
+    }
     const data = await request(`/tasks?${query}`, {
       signal: controller.signal,
     });

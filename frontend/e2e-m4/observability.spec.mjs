@@ -135,7 +135,9 @@ test("真实文件增量、跨轮分页、同 step 双系列和零值；终态�
   await metricsTab(page);
   await page.screenshot({ path: info.outputPath("real-files-terminal-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => page.locator(".sidebar").evaluate((element) => element.getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+  const navigation = page.locator("#main-navigation");
+  await expect(navigation).toHaveCount(1);
+  await expect(navigation).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("real-files-terminal-mobile.png"), fullPage: true });
 });
@@ -189,6 +191,27 @@ test("真实日志尾部三类提示与安全过滤；缺文件/符号链接报�
   await uiError(page, id, "logs", "LOGS_UNAVAILABLE", () => refresh(page));
   await expect(log).not.toContainText("private-path");
   await control(request, id, "log_missing");
+});
+
+test("已完成任务可改名，概览与推理选择保留关联，下载仍使用原任务 ID", async ({ page, request }) => {
+  const id = await createTask(request);
+  await control(request, id, "start");
+  await control(request, id, "bundle");
+  await openTask(page, id);
+  await panel(page).getByRole("button", { name: "重命名" }).click();
+  const dialog = page.getByRole("dialog", { name: "重命名任务" });
+  const name = "已完成 · 课程问答";
+  await dialog.getByRole("textbox").fill(name);
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await expect(panel(page)).toContainText(name);
+  await expect(page.locator("tbody")).toContainText(name);
+  const waiting = page.waitForEvent("download");
+  await downloadButton(page).click();
+  expect((await waiting).suggestedFilename()).toBe(`llmcloud-adapter-${id}.zip`);
+  await page.goto("/#overview");
+  await expect(page.locator("tbody")).toContainText(name);
+  await page.goto("/#inference");
+  await expect(page.locator(`#inference-task option[value="${id}"]`)).toContainText(name);
 });
 
 test("真实 ZIP 浏览器落盘、CRC/解压后原审计及清理；五状态下载门禁与运行时 OpenAPI", async ({ page, request }, info) => {

@@ -1,17 +1,20 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { request } from "../api";
 import {
   formatDate,
   cancelTaskRequest,
   loadTasks,
   pollTasks,
+  searchTasks,
   selectTaskStatus,
   submissionState,
   supports,
   taskStates,
   workspace,
 } from "../workspace";
+import TaskSearch from "./TaskSearch.vue";
+import TaskLabel from "./TaskLabel.vue";
 import AppIcon from "./AppIcon.vue";
 import EmptyState from "./EmptyState.vue";
 import ErrorNotice from "./ErrorNotice.vue";
@@ -25,10 +28,12 @@ import { executionLabels } from "../compute";
 
 const filter = computed(() => workspace.taskStatus);
 const selected = ref(null);
+const detailPanel = ref(null);
 const tab = ref("config");
 const observations = reactive({});
 const observer = createTaskObservability({ state: observations, request, supports });
 const metrics = computed(() => observations.metrics.points);
+const refreshingObservations = computed(() => observations.metrics.loading || observations.logs.loading);
 const detailError = ref(null);
 const cancelError = ref(null);
 const cancelling = ref(false);
@@ -39,12 +44,82 @@ const downloadError = computed(() => downloadState.error);
 const polling = ref(true);
 const detailLoading = ref(false);
 const visibleTasks = computed(() => workspace.tasks?.items || []);
+const searching = computed(() => Object.keys(workspace.taskSearch).length > 0);
 const totalPages = computed(() => workspace.taskPagination?.total_pages ?? 0);
+const jumpPage = ref("");
+watch([filter, () => workspace.taskPage, () => workspace.taskSearch], () => {
+  jumpPage.value = "";
+});
+
+function jumpToPage() {
+  const page = jumpPage.value;
+  if (!Number.isSafeInteger(page) || page < 1 || page > totalPages.value) return;
+  if (page !== workspace.taskPage) loadTasks(page);
+  jumpPage.value = "";
+}
+
 let alive = true,
   sequence = 0,
   detailController;
 const stateOf = (status) =>
   taskStates[status] || { label: status || "未知", tone: "neutral" };
+
+const canRename = computed(() => supports("/tasks/{task_id}", "patch"));
+const renameDialog = ref(null);
+const renameInput = ref(null);
+const editing = ref(null);
+const saving = ref(false);
+const renameError = ref(null);
+
+async function startRename(task) {
+  editing.value = { id: task.id, name: task.name || "" };
+  renameError.value = null;
+  await nextTick();
+  renameDialog.value.showModal();
+  renameInput.value.select();
+}
+
+async function saveName() {
+  if (saving.value) return;
+  const { id, name } = editing.value;
+  saving.value = true;
+  renameError.value = null;
+  try {
+    const data = await request(`/tasks/${encodeURIComponent(id)}`, {
+      method: "PATCH", body: { name: name.trim() || null },
+    });
+    if (!alive) return;
+    const updated = validateTaskDetail(data, id);
+    if (selected.value?.id === id) {
+      // Keep any newer progress received while PATCH was in flight.
+      if (selected.value.status) selected.value.name = updated.name;
+      if (detailLoading.value || !selected.value.status) {
+        sequence++;
+        detailController?.abort();
+        detailLoading.value = false;
+        readDetail(id);
+      }
+    }
+    renameDialog.value.close();
+    loadTasks();
+  } catch (error) {
+    renameError.value = error;
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function openDetail(id) {
+  readDetail(id, true);
+  await nextTick();
+  const panel = detailPanel.value;
+  if (!panel || selected.value?.id !== id) return;
+  panel.focus({ preventScroll: true });
+  panel.scrollIntoView({
+    block: "start",
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+  });
+}
 
 async function readDetail(id, isNew = false, manual = false) {
   if (!supports('/tasks/{task_id}')) return;
@@ -176,7 +251,7 @@ onBeforeUnmount(() => {
       ><AppIcon name="plus" />新建微调</a
     >
   </div>
-  <section class="panel">
+  <section class="panel task-list">
     <p v-if="submissionState.intent?.taskId" class="field-help">
       最近提交：<span class="mono">{{ submissionState.intent.taskId }}</span>
       <button class="text-button" :disabled="!supports('/tasks/{task_id}')" @click="readDetail(submissionState.intent.taskId, true)">查询原任务</button>
@@ -201,12 +276,14 @@ onBeforeUnmount(() => {
           {{ label }}
         </button>
       </div>
+      <TaskSearch />
       <div class="toolbar-actions">
         <label class="checkbox-label"
           ><input v-model="polling" type="checkbox" />每 2 秒刷新</label
         ><button
           class="icon-button"
           aria-label="刷新任务"
+          :aria-busy="workspace.taskLoading"
           :disabled="!supports('/tasks')"
           @click="loadTasks()"
         >
@@ -219,13 +296,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <ErrorNotice :error="workspace.taskError" />
-    <p
-      v-if="workspace.taskLoading && workspace.tasks"
-      class="field-help"
-      role="status"
-    >
-      正在刷新任务…
-    </p>
     <div
       v-if="workspace.taskLoading && !workspace.tasks"
       class="loading-state"
@@ -247,8 +317,7 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="task in visibleTasks" :key="task.id">
             <td>
-              <strong class="mono">{{ task.id.slice(0, 8) }}</strong
-              ><small>{{ task.base_model?.split("/").at(-1) || "—" }}</small>
+              <TaskLabel :task="task" />
             </td>
             <td>
               <span class="badge" :class="stateOf(task.status).tone"
@@ -261,14 +330,25 @@ onBeforeUnmount(() => {
             </td>
             <td>{{ formatDate(task.created_at) }}</td>
             <td>
-              <button class="text-button" :disabled="!supports('/tasks/{task_id}')" @click="readDetail(task.id, true)">
-                查看详情<AppIcon name="chevron" size="14" />
-              </button>
+              <div class="task-row-actions">
+                <button v-if="canRename" class="text-button" @click="startRename(task)">重命名</button>
+                <button class="text-button" :disabled="!supports('/tasks/{task_id}')" @click="openDetail(task.id)">
+                  查看详情<AppIcon name="chevron" size="14" />
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <EmptyState
+      v-else-if="searching && workspace.tasks?.total === 0"
+      icon="search"
+      title="没有匹配的任务"
+      description="请调整名称、创建时间或任务状态。"
+    >
+      <button class="button secondary compact" @click="searchTasks()">清空搜索条件</button>
+    </EmptyState>
     <EmptyState
       v-else
       icon="activity"
@@ -301,7 +381,7 @@ onBeforeUnmount(() => {
         {{ workspace.taskPagination.total }} 条 ·
         {{ filter === "ALL" ? "全部状态" : taskStates[filter].label }}</span
       >
-      <div>
+      <div class="task-pages">
         <button
           class="icon-button"
           aria-label="上一页任务"
@@ -321,6 +401,13 @@ onBeforeUnmount(() => {
         >
           <AppIcon name="chevron" size="16" />
         </button>
+        <form v-if="totalPages > 1" class="page-jump" @submit.prevent="jumpToPage">
+          <label for="task-page">前往</label>
+          <input id="task-page" v-model.number="jumpPage" type="number" inputmode="numeric"
+            aria-label="任务页码" min="1" :max="totalPages" required :disabled="!supports('/tasks')" />
+          <span>页</span>
+          <button class="button secondary compact" type="submit" :disabled="!supports('/tasks')">跳转</button>
+        </form>
       </div>
     </div>
     <div class="panel-footer">
@@ -328,15 +415,23 @@ onBeforeUnmount(() => {
       ><span>状态来源：后端业务记录</span>
     </div>
   </section>
-  <section v-if="selected" class="panel task-detail">
+  <section
+    v-if="selected"
+    ref="detailPanel"
+    class="panel task-detail"
+    tabindex="-1"
+    aria-labelledby="task-detail-heading"
+    :aria-busy="detailLoading && !selected.status"
+  >
     <div class="section-heading">
       <div>
-        <h2>
+        <h2 id="task-detail-heading">
           任务详情
           <span class="badge" :class="stateOf(selected.status).tone">{{
             selected.error_code === "TASK_CANCELLED" ? "已取消" : stateOf(selected.status).label
           }}</span>
         </h2>
+        <strong v-if="selected.name" class="selected-name">{{ selected.name }}</strong>
         <p class="mono subtle">{{ selected.id }}</p>
       </div>
       <button
@@ -354,11 +449,16 @@ onBeforeUnmount(() => {
       <span v-if="selected.execution.diagnostic"> · {{ selected.execution.diagnostic }}</span>
     </p>
     <p v-if="selected.model_revision" class="field-help mono">{{ selected.base_model }} · {{ selected.model_revision }}</p>
-    <p v-if="detailLoading" class="field-help" role="status">正在读取任务详情…</p>
+    <p v-if="detailLoading && !selected.status" class="field-help" role="status">正在读取任务详情…</p>
     <div class="detail-actions">
+      <button v-if="canRename && selected.status" class="text-button" @click="startRename(selected)">重命名</button>
       <button v-if="selected.execution && selected.status === 'QUEUED' && supports('/tasks/{task_id}/cancel', 'post')" class="text-button" :disabled="cancelling" @click="cancelQueued">取消排队</button>
-      <button class="text-button" :disabled="detailLoading || !supports('/tasks/{task_id}')" @click="readDetail(selected.id, false, true)">刷新任务详情</button>
-      <button class="text-button" :disabled="!selected.status || observations.metrics.loading || observations.logs.loading || (!supports('/tasks/{task_id}/metrics') && !supports('/tasks/{task_id}/logs'))" @click="observer.refresh({ force: true })">刷新指标与日志</button>
+      <button class="text-button" :aria-busy="detailLoading"
+        :disabled="detailLoading || !supports('/tasks/{task_id}')"
+        @click="readDetail(selected.id, false, true)">刷新任务详情</button>
+      <button class="text-button" :aria-busy="refreshingObservations"
+        :disabled="!selected.status || refreshingObservations || (!supports('/tasks/{task_id}/metrics') && !supports('/tasks/{task_id}/logs'))"
+        @click="observer.refresh({ force: true })">刷新指标与日志</button>
     </div>
     <div v-if="selected.status" class="detail-stats">
       <div>
@@ -412,7 +512,7 @@ onBeforeUnmount(() => {
     <div role="tabpanel" :aria-labelledby="`tab-${tab}`">
       <template v-if="tab === 'metrics'"
         ><ErrorNotice :error="observations.metrics.error" />
-        <p v-if="observations.metrics.loading" class="field-help" role="status">正在读取真实指标…</p>
+        <p v-if="observations.metrics.loading && !observations.metrics.sourceState" class="field-help" role="status">正在读取真实指标…</p>
         <p v-if="observations.metrics.hasMore" class="notice" role="status">仍有历史指标待补拉。{{ polling ? '正在分批读取。' : '请手动刷新或开启自动刷新。' }}</p>
         <p v-if="observations.metrics.dropped" class="notice" role="status">仅展示最近 10,000 条指标记录。任务成功完成后，可从产物包获取完整指标。</p>
         <p v-if="observations.metrics.resetNotice" class="field-help" role="status">指标来源或游标已变化，已清除旧记录并从头重新读取。</p>
@@ -461,6 +561,21 @@ onBeforeUnmount(() => {
       </button></div>
     </div>
   </section>
+  <dialog ref="renameDialog" class="detail-dialog" aria-labelledby="rename-heading"
+    @cancel="saving && $event.preventDefault()" @close="editing = null">
+    <form v-if="editing" @submit.prevent="saveName">
+      <h2 id="rename-heading">重命名任务</h2>
+      <label class="field-label" for="rename-task">任务名称<span>最多 80 个字符</span></label>
+      <input id="rename-task" ref="renameInput" v-model="editing.name" type="text" maxlength="80"
+        :disabled="saving" :placeholder="editing.id.slice(0, 8)" aria-describedby="rename-hint" autofocus />
+      <p id="rename-hint" class="field-help">清空后保存，恢复默认编号 {{ editing.id.slice(0, 8) }}。</p>
+      <ErrorNotice :error="renameError" />
+      <div class="rename-actions">
+        <button type="button" class="button secondary" :disabled="saving" @click="renameDialog.close()">取消</button>
+        <button type="submit" class="button primary" :disabled="saving">{{ saving ? "保存中…" : "保存" }}</button>
+      </div>
+    </form>
+  </dialog>
   <div class="status-explainer">
     <span v-for="(state, key) in taskStates" :key="key"
       ><i :class="state.tone" />{{ state.label }} <small>{{ key }}</small></span
@@ -469,6 +584,26 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.task-list { container-type: inline-size; }
+.toolbar-actions .spinning { animation-delay: 300ms; }
+.detail-actions button[aria-busy="true"] { opacity: 1; cursor: progress; }
+@container (max-width: 875px) {
+  .task-toolbar { grid-template-columns: 1fr auto; gap: 12px; }
+  .task-toolbar .toolbar-actions { grid-area: 1 / 2; }
+  .task-toolbar .segmented { justify-self: start; }
+}
+@container (max-width: 530px) {
+  .task-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .task-toolbar .toolbar-actions { grid-area: auto; justify-self: end; }
+  .task-toolbar .segmented { display: grid; grid-template-columns: repeat(3, 1fr); justify-self: stretch; }
+  .task-toolbar .segmented button { padding-inline: 4px; }
+}
+.task-pages { flex-wrap: wrap; }
+.page-jump { display: flex; align-items: center; gap: 6px; }
+.page-jump input { width: 64px; min-height: 32px; padding: 4px 6px; font-size: 12px; text-align: center; }
+.task-row-actions { display: flex; flex-wrap: wrap; gap: 6px 16px; white-space: nowrap; }
+.selected-name { display: block; margin-top: 8px; overflow-wrap: anywhere; }
+.rename-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
 .download-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .task-detail .panel-footer { flex-wrap: wrap; gap: 12px; }

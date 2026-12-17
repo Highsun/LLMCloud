@@ -71,12 +71,17 @@ def _current_ddl():
     return str(CreateTable(TrainingTask.__table__).compile(dialect=dialect()))
 
 
+NAME_COLUMN = "name VARCHAR(80)"
+
+
 def _state(connection):
     row = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='training_tasks'").fetchone()
     if row is None:
         return "not_initialized"
     sql = _normalize(row[0])
-    if sql == _normalize(_current_ddl()):
+    current = _normalize(_current_ddl())
+    previous = current.replace(f",{_normalize(NAME_COLUMN)},", ",", 1)
+    if sql in (current, previous):
         indexes = {row[1]: row for row in connection.execute("PRAGMA index_list(training_tasks)")}
         for index in TrainingTask.__table__.indexes:
             existing = indexes.get(index.name)
@@ -84,7 +89,7 @@ def _state(connection):
                 return "unsupported_schema"
             if [row[2] for row in connection.execute(f'PRAGMA index_info("{index.name}")')] != [c.name for c in index.columns]:
                 return "unsupported_schema"
-        return "current"
+        return "current" if sql == current else "pre_name"
     if sql != _normalize(LEGACY_DDL):
         return "unsupported_schema"
     if connection.execute("SELECT 1 FROM sqlite_master WHERE tbl_name='training_tasks' AND type='trigger'").fetchone():
@@ -136,7 +141,7 @@ def _legacy_row(connection, old, snapshot, data_dir, now):
     celery_id = identifier(snapshot.celery_task_id or row["celery_task_id"])
     if row["celery_task_id"] is not None and identifier(row["celery_task_id"]) != celery_id:
         raise ValueError("celery_task_id_conflict")
-    row.update(model_revision=snapshot.model_revision, dataset_key=key, dataset_sha256=stats.sha256,
+    row.update(name=None, model_revision=snapshot.model_revision, dataset_key=key, dataset_sha256=stats.sha256,
         dataset_size_bytes=stats.size_bytes, dataset_row_count=stats.row_count,
         training_config=TrainingConfig.model_validate(row["training_config"]).model_dump(mode="json"),
         runtime_options=snapshot.runtime.model_dump(mode="json"), celery_task_id=celery_id,
@@ -177,10 +182,10 @@ def _legacy_row(connection, old, snapshot, data_dir, now):
 
 def _plan(connection, data_dir, snapshots, now):
     state = _state(connection)
-    if state not in ("legacy", "current"):
+    if state not in ("legacy", "current", "pre_name"):
         return TaskMigrationReport(state), []
     rows = list(connection.execute("SELECT * FROM training_tasks ORDER BY id"))
-    report = TaskMigrationReport("ready" if state == "legacy" else "current", rows=len(rows))
+    report = TaskMigrationReport("current" if state == "current" else "ready", rows=len(rows))
     plans = []
     if connection.execute("SELECT 1 FROM sqlite_master WHERE name=?", (STAGE,)).fetchone():
         report.issues.append({"code": "staging_object_exists"})
@@ -188,8 +193,10 @@ def _plan(connection, data_dir, snapshots, now):
         report.issues.append({"task_id": unknown, "code": "unknown_snapshot_mapping"})
     for row in rows:
         try:
-            if state == "current":
+            if state in ("current", "pre_name"):
                 task_detail(_decode(row))
+                if state == "pre_name":
+                    plans.append(dict(row))
             else:
                 plans.append(_legacy_row(connection, row, snapshots.get(row["id"]), data_dir, now))
         except Exception as error:
@@ -281,7 +288,12 @@ def migrate_tasks(engine, data_dir, *, apply=False, snapshots=None):
                 report.state = "blocked"
                 report.issues.append({"code": "database_changed_before_apply"})
             return report
-        _replace_table(connection, plans)
+        if _state(connection) == "pre_name":
+            connection.execute(f"ALTER TABLE training_tasks ADD COLUMN {NAME_COLUMN}")
+            if _state(connection) != "current":
+                raise RuntimeError("Unexpected task schema after adding name")
+        else:
+            _replace_table(connection, plans)
         connection.commit()
         report.state = "applied"
         return report

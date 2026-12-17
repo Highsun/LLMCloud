@@ -1,5 +1,8 @@
 {
   "page": 1,
   "page_size": 20,
-  "status": "RUNNING"
+  "status": "RUNNING",
+  "q": "课程问答",
+  "created_from": "2026-10-23T16:00:00Z",
+  "created_before": "2026-10-24T16:00:00Z"
 }

@@ -122,6 +122,16 @@ class TaskService:
             task = self.repository.get_detail(task_id)
         except TaskStoreError:
             raise database_error() from None
+        return self._visible_detail(task)
+
+    def rename(self, task_id, name):
+        try:
+            task = self.repository.rename(task_id, name)
+        except TaskStoreError:
+            raise database_error() from None
+        return self._visible_detail(task)
+
+    def _visible_detail(self, task):
         if task is None:
             raise TaskServiceError(ApiErrorCode.TASK_NOT_FOUND, "训练任务不存在。", 404)
         return self.with_execution(task)

@@ -23,6 +23,7 @@ npm run dev
 - 上传成功需要收到 201 和资源 ID。成功后重新读取第一页；网络中断、超时、取消或异常响应不自动重传，提示先核对列表。传输 100% 不表示校验或入库完成。
 - LoRA 表单遵循现有 TrainingConfig 范围和默认值，可独立导出配置草稿。没有选择实际数据集时，草稿的 dataset_id 为空，不能直接当作有效任务请求。任务提交发送 UUIDv4 Idempotency-Key，只读取 TaskDetail.id；当前标签页的 sessionStorage 保存最近提交的键、配置快照与任务 ID，刷新可恢复原提交。待上传文件、未提交草稿与推理输入仍不跨刷新保存，不保存训练正文或生成记录。
 - 工作台读取运行时 `/openapi.json` 判断接口是否存在，再启用相应操作。健康检查只表示 API 进程存活，模型目录只表示允许的模型，不展示推测的 GPU/Redis 状态。
+- 训练任务页在状态栏右侧提供搜索。输入名称或任务编号后等待 350 毫秒，或按回车立即查询。点击「创建时间」选择今天、近 7 天、近 30 天或自定义起止分钟，可只填一端。时间按浏览器本地时区显示，查询参数为 `q`、`created_from`、`created_before`，见[任务 API](../docs/api/tasks.md#查询与响应)。清除时间条件保留关键词，清空搜索仍保留状态。
 - 任务列表支持 ALL/五状态服务端筛选、分页、刷新与每 2 秒轮询；切状态回第一页，后续查询保留当前状态和页码。使用 AbortController 与请求序号隔离旧成功/错误/finally；切出任务页停止轮询并取消查询，浏览器页面隐藏时暂停。详情只读取正式 config，显示真实步数、null 进度、错误码/说明与时间；COMPLETED/FAILED 停止详情自动查询，指标/日志继续补齐最终快照，仍可手动刷新。指标/日志及 Adapter 下载已按 M4 正式契约接入，真实文件/GPU 联合验收仍待 06/07；推理继续等待 M5 发布。不支持取消训练、重训或恢复训练。
 - 推理页面仅选择任务列表当前页中 COMPLETED 的任务，提交 task_id、prompt、max_new_tokens；409 显示 GPU 忙。前端提示词限制 8000 字符、输出限制 1–512 tokens 是当前界面限制，须在 M5 对照正式接口确认。基础模型对照为明确标识的手动记录，不伪造第二次模型调用。
 
@@ -90,7 +91,7 @@ M3 的分工和验收见 [完整开发计划](../docs/m3-development-plan.md)，
 
 | 接口                   | 当前前端读取                                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| GET tasks              | 分页对象 items、total；发送 page、page_size=20                                                                       |
+| GET tasks              | 训练任务每页 20 条，可按状态、名称或编号及创建时间组合搜索。翻页、页码跳转和刷新保留搜索条件 |
 | POST tasks             | dataset_id、base_model、config；发送 Idempotency-Key，读取 id；专用提交错误读取 error.task_id                           |
 | GET tasks/{id}         | id、status、current_step、total_steps、progress、created_at、started_at、finished_at、error_code、error_message、config |
 | GET tasks/{id}/metrics | 正式 MetricsPage：cursor/source_id/limit 查询；校验、合并 kind/step/loss/offset，终态补页与窗口提示已接入                 |

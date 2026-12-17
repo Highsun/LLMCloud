@@ -21,7 +21,9 @@ def identifier(value) -> str:
 
 def request_sha256(request: TaskCreate) -> str:
     request = TaskCreate.model_validate(request.model_dump())
-    raw = json.dumps(request.model_dump(mode="json", exclude={"compute_target"}), sort_keys=True, ensure_ascii=False,
+    # Keep the original training digest stable across renames and schema upgrades.
+    payload = request.model_dump(mode="json", exclude={"compute_target", "name"})
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False,
                      separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -71,7 +73,7 @@ def task_detail(row) -> TaskDetail:
     for name in ("created_at", "started_at", "finished_at"):
         value = row[name]
         times[name] = datetime.fromisoformat(value) if isinstance(value, str) else value
-    detail = TaskDetail(id=row["id"], dataset_id=spec.dataset_id, base_model=spec.base_model,
+    detail = TaskDetail(id=row["id"], name=row.get("name"), dataset_id=spec.dataset_id, base_model=spec.base_model,
         model_revision=spec.model_revision, config=spec.config, status=row["status"],
         current_step=row["current_step"], total_steps=row["total_steps"] if known else None,
         progress=row["progress"] if known else None, error_code=row["error_code"],

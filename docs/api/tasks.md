@@ -1,6 +1,6 @@
 # M3 任务 API 契约
 
-更新：2026-11-04；契约 1.0.0。M3-03 已实现任务创建/列表/详情 HTTP、请求去重和真实 Redis/Celery Publisher；[任务 OpenAPI](tasks.openapi.json) 从实际 app.openapi() 导出。M3-04 Worker/公共锁已合入并完成真实 Redis 缺缓存 CPU 消费检查，05 已接通 HTTP/SQL 并审查合入，GPU 和生产浏览器链路已在 [07 A 真实运行](../worklogs/2026-11-04-m3-07-a.md) 通过，B 异步复核已通过，待同步人工联调。类型与分工见 [共享契约](../contracts/tasks.md)、[完整计划](../m3-development-plan.md) 和 [Worker](../worker.md)。
+更新：2026-12-17；契约 1.0.0。M3-03 已实现任务创建/列表/详情 HTTP、请求去重和真实 Redis/Celery Publisher；[任务 OpenAPI](tasks.openapi.json) 从实际 app.openapi() 导出。M3-04 Worker/公共锁已合入并完成真实 Redis 缺缓存 CPU 消费检查，05 已接通 HTTP/SQL 并审查合入，GPU 和生产浏览器链路已在 [07 A 真实运行](../worklogs/2026-11-04-m3-07-a.md) 通过，B 异步复核已通过，待同步人工联调。类型与分工见 [共享契约](../contracts/tasks.md)、[完整计划](../m3-development-plan.md) 和 [Worker](../worker.md)。
 
 启用 AutoDL 时，任务可传 `compute_target`，目录可配置额外的已验证基础模型。远端任务在同一事务中排队，并在详情报告 `execution`。省略目标的旧请求按部署默认值执行，已有去重键保留原任务快照和算力目标。[远端算力接口](compute.md)
 
@@ -11,8 +11,9 @@
 | 方法 | 行为 | 成功 |
 | --- | --- | --- |
 | POST /tasks | 保存任务/固定快照并有界派发，不等待训练 | 新任务且确认接受为 202，TaskDetail，Location=/api/v1/tasks/{id} |
-| GET /tasks | 先按 status 筛选再分页，created_at DESC/id DESC | 200，TaskPage |
+| GET /tasks | 按状态、名称或编号及创建时间筛选后分页，created_at DESC/id DESC | 200，TaskPage |
 | GET /tasks/{task_id} | 数据库业务状态与配置详情 | 200，TaskDetail |
+| PATCH /tasks/{task_id} | 修改或清除当前用户的任务名称，支持所有状态 | 200，TaskDetail |
 | GET /tasks/{task_id}/metrics | 有界指标续读，source_id/cursor/limit | 200，MetricsPage；M4-02 已实现 |
 | GET /tasks/{task_id}/logs | 任务安全日志尾部，tail | 200，LogsPage；M4-02 已实现 |
 | GET /tasks/{task_id}/adapter | 仅已完成且审计通过，拒绝查询参数 | 200，application/zip 二进制；M4-03 已实现 |
@@ -33,13 +34,29 @@ POST 保留 TaskCreate 的 dataset_id/base_model/config 字段：dataset_id 必�
 }
 ```
 
+## 自定义任务名称
+
+创建任务时可在 JSON 顶层传入 `name`，例如 [创建样例](../examples/tasks/create-remote-request.json)。名称为单行文本，去除首尾空白后最多 80 个字符，允许重名。省略、传 `null` 或只填空白均使用默认编号。列表沿用 UUID 前 8 位，详情保留完整 UUID。
+
+`PATCH /api/v1/tasks/{task_id}` 接收 [TaskRename](../examples/tasks/rename-request.json)，仅允许且必须提供 `name`。传 `{"name": null}` 或空白字符串恢复默认。支持多次修改已完成任务，同一任务以最后一次成功写入的名称为准。接口沿用任务 JSON 上限、编码和校验规则，拒绝查询参数。任务不存在或对当前用户不可见时返回 404/TASK_NOT_FOUND。名称不参与请求哈希，同键重放返回当前名称，不能用重放改名。改名不会重新派发训练，下载和推理仍使用原 UUID。
+
 ## 查询与响应
 
-GET /tasks 接受 page（默认 1）、page_size（默认 20，1–100）、status（可省略；五个 TaskStatus 之一，区分大小写）。page 为正整数；重复/未知查询字段 422。越过末页返回 200/空 items；空结果 total_pages=0。前端切状态先回第一页，不再只筛当前页。
+`GET /tasks` 接受正整数 page（默认 1）、page_size（默认 20，1–100）及以下可选条件。条件同时生效，先限定当前用户可见范围，再筛选、计数和分页。省略新参数时沿用原查询行为。见[查询样例](../examples/tasks/list-query.json)。
+
+| 参数 | 语义 |
+| --- | --- |
+| `status` | 五个 TaskStatus 之一，区分大小写。查看全部状态时省略 |
+| `q` | 名称或任务 UUID 的连续子串，支持短编号。单行，去除首尾空白后最多 80 字符，纯空白等同省略。ASCII 字母忽略大小写，百分号和下划线按字面匹配 |
+| `created_from` | 包含该时刻的创建时间下限，RFC 3339，必须带时区 |
+| `created_before` | 不包含该时刻的创建时间上限，RFC 3339，必须带时区 |
+
+仅提供单端时间时另一端不限。两端都有时下限必须早于上限。时间无效、超长关键词、重复或未知查询字段均返回 422/VALIDATION_ERROR。越过末页返回 200 和空 items，空结果 total_pages=0。网页输入本地时间，包含选中的结束分钟，发送时以上限下一分钟的起点表示。修改搜索条件时从第一页开始，翻页和轮询保留条件。
 
 | 字段 | TaskSummary / TaskDetail 语义 |
 | --- | --- |
 | id / dataset_id | UUIDv4 |
+| name | 可选显示名称，未命名时为 null。兼容旧响应缺少该字段 |
 | base_model / model_revision | 受控模型 ID / 完整固定 40 位 revision |
 | status | PENDING、QUEUED、RUNNING、COMPLETED、FAILED |
 | current_step | 非负优化器更新步数，初始 0 |

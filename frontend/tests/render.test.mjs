@@ -131,6 +131,17 @@ test("任务日志显示三类告警并按文本转义，不把日志内容作�
   assert.ok(!html.includes("<img"));
 });
 
+test("日志只在首次加载时显示读取提示，后台刷新保留原内容和空状态", async () => {
+  const initial = await render("TaskLogs", { taskStatus: "RUNNING", loading: true });
+  assert.match(initial, /正在读取任务日志/);
+  for (const lines of [[], ["step 1"]]) {
+    const props = { taskStatus: "RUNNING", page: { source_state: "ready", lines } };
+    const idle = await render("TaskLogs", { ...props, loading: false });
+    const busy = await render("TaskLogs", { ...props, loading: true });
+    assert.equal(busy.replace('aria-busy="true"', 'aria-busy="false"'), idle);
+  }
+});
+
 test("任务终态无日志与已有空文件分别显示，不继续提示等待服务端", async () => {
   const absent = await render("TaskLogs", { taskStatus: "FAILED",
     page: { source_state: "not_created", lines: [] } });

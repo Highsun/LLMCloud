@@ -14,6 +14,8 @@ import ErrorNotice from "./ErrorNotice.vue";
 
 const restored = submissionState.intent?.payload;
 const config = reactive({ ...structuredClone(defaultConfig), ...restored?.config });
+const taskName = ref(restored?.name || "");
+const canName = computed(() => supports("/tasks/{task_id}", "patch"));
 const datasetId = ref(restored?.dataset_id || "");
 const modelId = ref(restored?.base_model || "");
 const target = ref(restored?.compute_target?.node_id || restored?.compute_target?.kind || "");
@@ -50,6 +52,7 @@ const modules = computed(() => [
   ...new Set(modulesText.value.split(/[,，\s]+/).filter(Boolean)),
 ]);
 const payload = computed(() => ({
+  ...(canName.value && taskName.value.trim() ? { name: taskName.value.trim() } : {}),
   dataset_id: datasetId.value,
   base_model: modelId.value || "Qwen/Qwen2.5-0.5B-Instruct",
   ...(remote.value && target.value ? { compute_target: computeTarget(target.value) } : {}),
@@ -98,6 +101,10 @@ function exportConfig() {
   );
   feedback.value = "配置草稿已导出；尚未提交训练任务。";
 }
+function prepareNewTask() {
+  taskSubmission.newTask();
+  taskName.value = "";
+}
 async function submit() {
   error.value = null;
   feedback.value = "";
@@ -124,6 +131,14 @@ async function submit() {
           <h2><span class="step-number">01</span>模型与数据</h2>
           <span class="subtle">训练输入</span>
         </div>
+        <template v-if="canName">
+          <label class="field-label" for="task-name">
+            {{ submissionState.intent?.taskId ? "提交时的任务名称" : "任务名称" }}
+            <span v-if="!submissionState.intent">选填，最多 80 个字符</span>
+          </label>
+          <input id="task-name" v-model="taskName" type="text" maxlength="80"
+            :disabled="locked || !!submissionState.intent" placeholder="留空时使用任务编号" />
+        </template>
         <label class="field-label" for="base-model">基础模型</label
         ><select id="base-model" v-model="modelId" :disabled="locked || models.length < 2">
           <option v-if="!models.length" value="">Qwen2.5-0.5B-Instruct</option>
@@ -298,9 +313,11 @@ async function submit() {
             <p v-if="submissionState.intent.taskId" class="mono">{{ submissionState.intent.taskId }}</p>
             <p v-else>请保留本次提交。确认原提交会使用相同配置和去重键，不会重新派发已保存的任务。</p>
             <small class="mono">去重键：{{ submissionState.intent.key }}</small>
-            <a v-if="submissionState.intent.taskId" class="button secondary" href="#tasks">查看原任务</a>
-            <button v-else class="button secondary" type="button" :disabled="submitting || !supports('/tasks', 'post')" @click="taskSubmission.confirm()">确认原提交</button>
-            <button class="text-button" type="button" :disabled="submitting" @click="taskSubmission.newTask()">{{ submissionState.intent.status === 'uncertain' ? '放弃跟踪并准备新任务（可能重复）' : '准备新的训练任务' }}</button>
+            <div class="submission-actions">
+              <a v-if="submissionState.intent.taskId" class="button secondary" href="#tasks">查看原任务</a>
+              <button v-else class="button secondary" type="button" :disabled="submitting || !supports('/tasks', 'post')" @click="taskSubmission.confirm()">确认原提交</button>
+              <button class="button secondary" type="button" :disabled="submitting" @click="prepareNewTask">{{ submissionState.intent.status === 'uncertain' ? '放弃跟踪并准备新任务（可能重复）' : '准备新的训练任务' }}</button>
+            </div>
           </div>
         </div>
         <p v-if="submissionState.storageWarning" class="field-help" role="status">浏览器无法保存提交记录，请在刷新或关闭前记下任务编号和去重键。</p>

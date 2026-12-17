@@ -285,6 +285,19 @@
     "TaskCreate": {
       "additionalProperties": false,
       "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
         "dataset_id": {
           "format": "uuid4",
           "title": "Dataset Id",
@@ -338,6 +351,19 @@
     "TaskDetail": {
       "additionalProperties": false,
       "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
         "id": {
           "format": "uuid4",
           "title": "Id",
@@ -605,6 +631,48 @@
             }
           ],
           "default": null
+        },
+        "q": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Literal substring of a task name or UUID",
+          "title": "Q"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive creation time (RFC 3339)",
+          "title": "Created From"
+        },
+        "created_before": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exclusive creation time (RFC 3339)",
+          "title": "Created Before"
         }
       },
       "title": "TaskListQuery",
@@ -650,6 +718,28 @@
         "total_pages"
       ],
       "title": "TaskPage",
+      "type": "object"
+    },
+    "TaskRename": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "TaskRename",
       "type": "object"
     },
     "TaskStatus": {
@@ -750,6 +840,19 @@
     "TaskSummary": {
       "additionalProperties": false,
       "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
         "id": {
           "format": "uuid4",
           "title": "Id",

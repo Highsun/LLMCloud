@@ -75,7 +75,7 @@ onBeforeUnmount(leave);
         <label class="field-label" for="inference-task">选择 Adapter</label>
         <select id="inference-task" v-model="taskId" :disabled="tasks.busy || !tasks.items.length">
           <option value="">{{ tasks.busy ? "正在读取已完成任务…" : tasks.items.length ? "选择已完成的训练任务" : "暂无已完成的训练任务" }}</option>
-          <option v-for="task in tasks.items" :key="task.id" :value="task.id">{{ task.id.slice(0, 8) }} · {{ formatDate(task.created_at) }}</option>
+          <option v-for="task in tasks.items" :key="task.id" :value="task.id">{{ task.name ? task.name + " · " : "" }}{{ task.id.slice(0, 8) }} · {{ formatDate(task.created_at) }}</option>
         </select>
         <div class="inference-pagination">
           <button type="button" class="text-button" :disabled="tasks.busy || !taskAvailable" @click="loadPage()">刷新任务</button>

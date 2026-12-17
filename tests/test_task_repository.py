@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
+import sqlite3
 import threading
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from backend.app.core.task_contract import TaskStatus
+from backend.app.core.task_migration import migrate_tasks, require_task_schema, TaskSchemaMigrationRequired
 from backend.app.core.task_protocols import TaskRepository, TaskStoreError
 from backend.app.models.entities import Dataset, TrainingTask
 from backend.app.models.task_schemas import TaskCreate, TaskListQuery
@@ -117,6 +119,26 @@ class TaskRepositoryTests(unittest.TestCase):
         self.assertIsNone(self.repo.get_detail(uuid4()))
         self.assertIsNone(self.repo.get_status(uuid4()))
 
+    def test_search_name_id_and_creation_window_before_count_and_page(self):
+        ids = []
+        for minute, name in enumerate(["LoRA%_课程", "LoRA%_课程", "LoRA%_课程", "LoRA%_课程", "LoRAxy课程", None]):
+            with patch("backend.app.services.task_repository.utcnow",
+                       return_value=datetime(2026, 12, 17, 3, minute, tzinfo=timezone.utc)):
+                task_id = create_task(self).task.id
+            ids.append(task_id)
+            if name:
+                self.repo.rename(task_id, name)
+            if minute != 5:
+                self.repo.mark_queued(task_id)
+        query = TaskListQuery(q="  lora%_课 ", status="QUEUED", page_size=1, page=2,
+                              created_from="2026-12-17T11:01:00+08:00", created_before="2026-12-17T11:03:00+08:00")
+        page = self.repo.list(query)
+        self.assertEqual((page.total, page.total_pages), (2, 2))
+        self.assertEqual([task.id for task in page.items], [ids[1]])
+        self.assertEqual(self.repo.list(TaskListQuery(q="%_")).total, 4)
+        self.assertEqual(self.repo.list(TaskListQuery(q=str(ids[5])[:8].upper())).items[0].id, ids[5])
+        self.assertEqual(self.repo.list(TaskListQuery(q="课程", status="PENDING")).total, 0)
+
     def test_two_concurrent_claims_have_exactly_one_owner(self):
         created = create_task(self)
         barrier = threading.Barrier(2)
@@ -184,6 +206,32 @@ class TaskRepositoryTests(unittest.TestCase):
         with self.assertRaises(TaskStoreError):
             self.repo.complete(task.task.id, token, f"outputs/{task.task.id}", "a" * 64, summary(3))
         self.assertEqual(self.repo.get_status(task.task.id), TaskStatus.RUNNING)
+
+    def test_migrate_and_rename_completed_task_preserves_artifact_and_key(self):
+        key = uuid4()
+        task, token, _ = self.claim(create_task(self, key=key))
+        task_id = task.task.id
+        self.repo.record_progress(task_id, token, progress(2))
+        self.assertTrue(self.repo.complete(task_id, token, f"outputs/{task_id}", "a" * 64, summary()))
+        original = self.repo.get_detail(task_id)
+        artifact = self.repo.get_completed_artifact(task_id)
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE training_tasks DROP COLUMN name")
+        self.assertEqual(migrate_tasks(self.engine, self.data).state, "ready")
+        with self.assertRaises(TaskSchemaMigrationRequired):
+            require_task_schema(self.engine)
+        report = migrate_tasks(self.engine, self.data, apply=True)
+        self.assertEqual(report.state, "applied")
+        with sqlite3.connect(report.backup_path) as backup:
+            self.assertNotIn("name", [row[1] for row in backup.execute("PRAGMA table_info(training_tasks)")])
+            self.assertEqual(backup.execute("SELECT id FROM training_tasks").fetchone()[0], str(task_id))
+        self.assertEqual(migrate_tasks(self.engine, self.data, apply=True).state, "current")
+        self.assertEqual(self.repo.get_detail(task_id), original)
+        renamed = self.repo.rename(task_id, "已完成实验")
+        self.assertEqual(renamed, original.model_copy(update={"name": "已完成实验"}))
+        self.assertEqual(create_task(self, key=key).task, renamed)
+        self.assertEqual(self.repo.get_completed_artifact(task_id), artifact)
+        self.assertEqual(self.repo.rename(task_id, None), original)
 
     def test_complete_saves_summary_and_terminal_rejects_late_updates(self):
         task, token, _ = self.claim()

@@ -34,13 +34,15 @@ complete 接收 Worker 已审计的 output_key、manifest_sha256、TrainingSumma
 
 ## 表结构与启动
 
-列/索引以 models/entities.py 和 [迁移清单](contracts/tasks.md) 为准。实现补充了 training_summary JSON（可空，COMPLETED 必填），用于持久化 complete 已有的 summary 参数；celery_task_id 保留原 String(255) 类型并收敛为非空。没有改动 Worker 方法签名或公开响应字段。
+列/索引以 models/entities.py 和 [迁移清单](contracts/tasks.md) 为准。实现补充了 training_summary JSON（可空，COMPLETED 必填），用于持久化 complete 已有的 summary 参数；celery_task_id 保留原 String(255) 类型并收敛为非空。任务表新增可空的 name 列，任务摘要和详情均返回该名称。Worker 方法签名保持不变。
 
 SQL 约束检查快照长度/正统计、canonical 数据键、步数/进度、领取对、请求键/哈希对、错误对、生命周期及成功产物元数据；Python 层补充完整 UUID/revision/摘要格式、配置/运行时和响应一致性验证。新增完整去重唯一索引及两种时间/状态排序索引，保留数据集/状态索引。部分唯一索引不能冒充完整去重索引。
 
 新库由启动创建完整表；已有旧任务表或不符合要求的当前结构在 create_all 前被拒绝，显示迁移命令。服务不会自动升级旧表或删除历史记录。CLI 对未知列、未知表约束、旧自定义触发器/相关视图报告 unsupported_schema；保留可识别旧表的自定义索引和主外键关系，不对未知扩展强制覆盖。
 
 ## 显式迁移
+
+本次任务命名升级适用于原表结构仅缺少 `name VARCHAR(80)` 的 SQLite 数据库。迁移会校验原表结构、索引和已有任务，备份后在事务中执行 `ALTER TABLE training_tasks ADD COLUMN name VARCHAR(80)`，保留已有任务、索引和关联关系。旧任务默认值为 NULL，仍显示原编号，无需提供快照映射。更早的旧表按下文原迁移流程处理。
 
 先停止 API/全部 Worker。检查默认只读，不创建缺失数据库、备份、表或目录：
 
@@ -50,7 +52,7 @@ uv run --locked python scripts/migrate_tasks.py --apply
 uv run --locked python scripts/migrate_tasks.py --check
 ```
 
-仅当报告 ready 时才应用。apply 使用 SQLite backup（包含 WAL）保存 data/backups/tasks-before-m3-{UUID}.sqlite3，权限 0600；再取得写锁重新核对计划，事务重建任务表并复制行/索引/检查外键。建表、复制或重命名失败整笔回滚，备份保留，不覆盖遗留 staging 对象。current 不重复备份，not_initialized 不创建空数据库，blocked/unsupported_schema 不改表。主机进程停止是操作前提，SQLite 写锁不等于证明 API/GPU Worker 已停止。
+仅当报告 ready 时才应用。apply 使用 SQLite backup（包含 WAL）保存 data/backups/tasks-before-m3-{UUID}.sqlite3，权限 0600；再取得写锁重新核对计划，仅缺名称列时原表加列，更早的旧表才重建任务表并复制行、索引和检查外键。建表、复制或重命名失败整笔回滚，备份保留，不覆盖遗留 staging 对象。current 不重复备份，not_initialized 不创建空数据库，blocked/unsupported_schema 不改表。主机进程停止是操作前提，SQLite 写锁不等于证明 API/GPU Worker 已停止。
 
 其他路径可指定 --database-url 和 --data-dir；这是可信运维 CLI 参数，不是 HTTP 输入。检查输出只包含任务 ID、稳定原因码与统计，不输出训练正文或原始数据库异常。
 

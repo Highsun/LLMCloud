@@ -390,6 +390,8 @@ class RemoteComputeTests(unittest.TestCase):
         final_task = self.detail(task["id"])
         self.assertEqual(final_task["status"], "COMPLETED")
         self.assertGreaterEqual(final_task["finished_at"], final_task["started_at"])
+        renamed = self.checked(self.owner.patch(f"{API}/tasks/{task['id']}", json={"name": "归档实验"}), 200)
+        self.assertEqual(renamed, {**final_task, "name": "归档实验"})
         final = self.owner.get(f"{API}/tasks/{task['id']}/adapter")
         self.assertEqual(final.status_code, 200)
         self.checked(self.finish(execution, headers, outcome), 200)

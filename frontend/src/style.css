@@ -188,7 +188,11 @@ progress::-webkit-progress-value { background: var(--accent); }
   overflow-wrap: anywhere;
 }
 .compute-node h3 { margin: 0 0 .45rem; }
-.compute-node .detail-actions { flex-wrap: wrap; }
+.compute-node .detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
 
 .connection-control {
   display: inline-flex;
@@ -893,8 +897,19 @@ tr:last-child td {
   overflow-wrap: anywhere;
   max-width: 140px;
 }
-.summary-panel .button + .button {
+.summary-panel > .button + .button {
   margin-top: 10px;
+}
+.submission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.submission-actions .button {
+  flex: 1 1 auto;
+  padding-inline: 10px;
+  white-space: normal;
 }
 .quiet-note {
   display: flex;
@@ -930,9 +945,9 @@ tr:last-child td {
   padding: 18px 20px;
 }
 .task-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
   gap: 16px;
   margin-bottom: 22px;
 }
@@ -958,6 +973,7 @@ tr:last-child td {
 }
 .toolbar-actions {
   display: flex;
+  min-height: 38px;
   gap: 12px;
   align-items: center;
 }
@@ -1015,6 +1031,11 @@ tr:last-child td {
 }
 .task-detail {
   margin-top: 24px;
+  scroll-margin-top: calc(var(--nav-height) + 16px);
+}
+/* Keep enough scroll range while the detail content is still loading. */
+.task-detail[aria-busy="true"] {
+  min-height: calc(100svh - var(--nav-height) - 16px);
 }
 .task-detail .section-heading > div > h2 {
   gap: 15px;
@@ -1290,7 +1311,6 @@ tr:last-child td {
 
 @media (max-width: 1080px) {
   :root { --sidebar-width: 176px; }
-  .task-toolbar { flex-wrap: wrap; }
   .dataset-layout { grid-template-columns: minmax(0, 1fr) minmax(248px, 0.55fr); }
   .training-layout { grid-template-columns: minmax(0, 1fr) 240px; gap: 15px; }
   .form-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1373,16 +1393,7 @@ tr:last-child td {
   :root { --gutter: 12px; }
   .topbar-actions, .auth-account { gap: 3px; }
   .connection-control-label { display: none; }
-  .compute-node {
-  border-top: 1px solid var(--line, #dce2ea);
-  margin-top: 1rem;
-  padding-top: 1rem;
-  overflow-wrap: anywhere;
-}
-.compute-node h3 { margin: 0 0 .45rem; }
-.compute-node .detail-actions { flex-wrap: wrap; }
-
-.connection-control { padding-inline: 7px; }
+  .connection-control { padding-inline: 7px; }
   .page-heading > .button, .page-heading-actions .button { padding-inline: 8px; }
   .page-heading > .badge { max-width: 105px; font-size: 10px; }
   .detail-list { grid-template-columns: 72px minmax(0, 1fr); }

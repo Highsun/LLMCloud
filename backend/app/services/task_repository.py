@@ -7,7 +7,7 @@ import logging
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect, or_, select
 
 from backend.app.core.task_contract import TaskStatus
 from backend.app.core.observability_protocols import (
@@ -122,7 +122,7 @@ class SqlTaskRepository:
                 raise TaskDatasetNotFound("数据集不存在。")
             runtime = RuntimeOptions.model_validate(runtime.model_dump())
             revision = TypeAdapter(Revision).validate_python(model_revision)
-            row = dict(id=str(uuid4()), dataset_id=str(request.dataset_id), base_model=request.base_model,
+            row = dict(id=str(uuid4()), name=request.name, dataset_id=str(request.dataset_id), base_model=request.base_model,
                 status=TaskStatus.PENDING, training_config=request.config.model_dump(mode="json"),
                 model_revision=revision, dataset_key=dataset.storage_path, dataset_sha256=dataset.sha256,
                 dataset_size_bytes=dataset.size_bytes, dataset_row_count=dataset.row_count,
@@ -151,6 +151,13 @@ class SqlTaskRepository:
             row = self._row(session, task_id)
             return None if row is None else task_detail(row)
 
+    def rename(self, task_id, name):
+        with self._session(write=True) as session:
+            row = self._row(session, task_id)
+            if row is None or not self._update(session, row, {"name": name}, *self._visibility()):
+                return None
+            return task_detail({**row, "name": name})
+
     def get_completed_artifact(self, task_id):
         with self._session() as session:
             row = self._row(session, task_id)
@@ -165,7 +172,19 @@ class SqlTaskRepository:
     def list(self, query: TaskListQuery | None = None) -> TaskPage:
         with self._session() as session:
             query = TaskListQuery.model_validate((query or TaskListQuery()).model_dump())
-            conditions = self._visibility() + ([] if query.status is None else [TABLE.c.status == query.status])
+            conditions = self._visibility()
+            if query.status is not None:
+                conditions.append(TABLE.c.status == query.status)
+            if query.q:
+                # Literal matching also works for names containing SQL wildcard characters.
+                conditions.append(or_(
+                    func.instr(func.lower(TABLE.c.name), func.lower(query.q)) > 0,
+                    func.instr(TABLE.c.id, func.lower(query.q)) > 0,
+                ))
+            if query.created_from:
+                conditions.append(TABLE.c.created_at >= query.created_from)
+            if query.created_before:
+                conditions.append(TABLE.c.created_at < query.created_before)
             total = session.scalar(select(func.count()).select_from(TABLE).where(*conditions))
             offset = (query.page - 1) * query.page_size
             # Beyond-last pages are valid even when their number exceeds SQLite's integer range.

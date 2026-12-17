@@ -127,6 +127,21 @@ class TaskHTTPTests(unittest.TestCase):
         self.assertEqual(huge.json()["items"], [])
         self.assertEqual(self.client.get(BASE + "?status=FAILED").json()["total_pages"], 0)
 
+    def test_search_accepts_open_ended_ranges_and_literal_keywords(self):
+        task = self.post(body={**self.body, "name": "问答 + 50%_"}).json()
+        timestamp = task["created_at"]
+        for filters, expected in [
+            ({"q": "  问答 + 50%_  ", "created_from": timestamp}, 1),
+            ({"q": task["id"], "created_before": timestamp}, 0),
+            ({"q": "   "}, 1),
+        ]:
+            with self.subTest(filters=filters):
+                response = self.client.get(BASE, params=filters)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["total"], expected)
+        self.assert_error(self.client.get(BASE, params={"created_from": timestamp, "created_before": timestamp}),
+                          422, "VALIDATION_ERROR")
+
     def test_uuid_missing_dataset_missing_task_and_unknown_payload_fields(self):
         self.assert_error(self.post(body={"dataset_id": str(uuid4())}), 404, "DATASET_NOT_FOUND")
         for task_id in ("bad", str(uuid1())):
@@ -142,6 +157,7 @@ class TaskHTTPTests(unittest.TestCase):
 
     def test_unknown_duplicate_float_and_bad_status_queries_are_rejected(self):
         for query in ("page=1&page=2", "status=RUNNING&status=FAILED", "extra=secret", "status=ALL",
+                      "q=a&q=b", "created_from=2026-12-17", "created_before=123",
                       "status=running", "page=1.0", "page=1.5", "page=", "page=0", "page_size=101"):
             with self.subTest(query=query):
                 self.assert_error(self.client.get(BASE + "?" + query), 422, "VALIDATION_ERROR")

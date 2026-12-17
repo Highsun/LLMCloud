@@ -18,12 +18,12 @@ from backend.app.core.task_contract import (  # noqa: E402
 from backend.app.core.task_protocols import TaskExecutionSpec  # noqa: E402
 from backend.app.models.error_schemas import ErrorResponse  # noqa: E402
 from backend.app.models.task_schemas import (  # noqa: E402
-    TaskCreate, TaskDetail, TaskListQuery, TaskPage, TaskSubmissionErrorResponse,
+    TaskCreate, TaskDetail, TaskListQuery, TaskPage, TaskRename, TaskSubmissionErrorResponse,
     TaskSubmissionHeaders, TaskSummary,
 )
 from trainer.lora_config import TrainingConfig  # noqa: E402
 
-MODELS = (TaskCreate, TaskListQuery, TaskSubmissionHeaders, TaskSummary,
+MODELS = (TaskCreate, TaskRename, TaskListQuery, TaskSubmissionHeaders, TaskSummary,
           TaskDetail, TaskPage, ErrorResponse, TaskSubmissionErrorResponse, TaskExecutionSpec)
 
 
@@ -38,7 +38,7 @@ def build_examples() -> dict:
         rows[status] = TaskDetail(
             id=f"11111111-1111-4111-8111-{index:012d}", dataset_id=dataset_id,
             base_model="Qwen/Qwen2.5-0.5B-Instruct", model_revision=DEFAULT_MODEL_REVISION,
-            status=status, current_step=2 if known else 0,
+            name="课程问答微调" if known else None, status=status, current_step=2 if known else 0,
             total_steps=2 if known else None, progress=1.0 if known else None,
             error_code="MODEL_NOT_CACHED" if status == TaskStatus.FAILED else None,
             error_message="指定 revision 的模型缓存不完整，请先准备模型。" if status == TaskStatus.FAILED else None,
@@ -75,11 +75,13 @@ def build_examples() -> dict:
     )
     values = {
         "create-request.json": TaskCreate(dataset_id=dataset_id),
-        "create-remote-request.json": TaskCreate(dataset_id=dataset_id, compute_target={"kind": "platform"}),
+        "rename-request.json": TaskRename(name="课程问答微调"),
+        "create-remote-request.json": TaskCreate(dataset_id=dataset_id, name="课程问答微调", compute_target={"kind": "platform"}),
         "detail-remote-uploading.json": saving.model_copy(update={"execution": ExecutionView(
             target={"kind": "platform"}, phase="uploading")}),
         "submission-headers.json": TaskSubmissionHeaders(idempotency_key="22222222-2222-4222-8222-222222222222"),
-        "list-query.json": TaskListQuery(status="RUNNING"),
+        "list-query.json": TaskListQuery(status="RUNNING", q="课程问答",
+            created_from="2026-10-23T16:00:00Z", created_before="2026-10-24T16:00:00Z"),
         "list-response.json": TaskPage(items=summaries, total=5, page=1, page_size=20, total_pages=1),
         "empty-page.json": TaskPage(items=[], total=0, page=1, page_size=20, total_pages=0),
         "beyond-last-page.json": TaskPage(items=[], total=5, page=2, page_size=20, total_pages=1),

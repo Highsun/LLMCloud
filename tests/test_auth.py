@@ -130,6 +130,8 @@ class AuthHTTPTests(unittest.TestCase):
         self.account("bob")
         self.assertEqual(self.client.get("/api/v1/datasets").json()["total"], 0)
         self.assertEqual(self.client.get("/api/v1/tasks").json()["total"], 0)
+        self.assertEqual(self.client.get("/api/v1/tasks", params={"q": task_id}).json()["total"], 0)
+        self.assertEqual(self.client.patch(f"/api/v1/tasks/{task_id}", json={"name": "bob"}).status_code, 404)
         for path in (f"datasets/{dataset['id']}", f"tasks/{task_id}", f"tasks/{task_id}/metrics",
                      f"tasks/{task_id}/logs", f"tasks/{task_id}/adapter"):
             response = self.client.get("/api/v1/" + path)
@@ -142,6 +144,30 @@ class AuthHTTPTests(unittest.TestCase):
         self.assertNotIn(task_id, replay.text)
         with self.app.state.auth_service.sessions() as session:
             self.assertEqual(session.get(Dataset, dataset["id"]).user_id, alice["id"])
+
+    def test_task_display_name_and_replay(self):
+        self.account()
+        payload = {"dataset_id": self.upload()["id"], "name": "  第一轮  "}
+        headers = {"Idempotency-Key": str(uuid4())}
+        url = "/api/v1/tasks"
+        created = self.client.post(url, json=payload, headers=headers)
+        self.assertEqual(created.status_code, 202, created.text)
+        self.assertEqual(created.json()["name"], "第一轮")
+        path = f"{url}/{created.json()['id']}"
+        for invalid in ({}, {"name": 2}, {"name": "a\nb"}, {"name": "长" * 81}, {"name": "x", "status": "FAILED"}):
+            self.assertEqual(self.client.patch(path, json=invalid).status_code, 422)
+        self.assertEqual(self.client.patch(path, json={"name": "a" * 65536}).status_code, 413)
+        self.assertEqual(self.client.get(path).json()["name"], "第一轮")
+        updated = self.client.patch(path, json={"name": "  复测  "})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json(), {**created.json(), "name": "复测"})
+        replay = self.client.post(url, json=payload, headers=headers)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), updated.json())
+        self.assertEqual(self.client.get(url).json()["items"][0]["name"], "复测")
+        for value in ("   ", None):
+            self.assertIsNone(self.client.patch(path, json={"name": value}).json()["name"])
+        self.assertIsNone(self.client.get(path).json()["name"])
 
     def test_persistence_across_api_restart(self):
         account = self.account()

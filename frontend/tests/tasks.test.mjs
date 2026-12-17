@@ -17,6 +17,7 @@ const originalWindow = globalThis.window;
 let server,
   workspace,
   loadTasks,
+  searchTasks,
   selectTaskStatus,
   pollTasks,
   cancelTaskRequest,
@@ -33,6 +34,7 @@ before(async () => {
   ({
     workspace,
     loadTasks,
+    searchTasks,
     selectTaskStatus,
     pollTasks,
     cancelTaskRequest,
@@ -46,6 +48,7 @@ beforeEach(() => {
     taskPagination: null,
     taskPage: 1,
     taskStatus: "ALL",
+    taskSearch: {},
     taskLoading: false,
     taskError: null,
     paths: null,
@@ -227,6 +230,29 @@ test("全局服务刷新也保留任务筛选和页码", async () => {
   assert.equal(params(urls[0]).get("page"), "2");
 });
 
+test("跨页搜索回到首页，轮询保留关键词和时间边界，清空后仍保留状态", async () => {
+  delayedFetch();
+  const old = track(loadTasks(3, "QUEUED"));
+  const filters = { q: "问答 + 50%_", created_from: "2026-12-16T16:00:00Z", created_before: "2026-12-17T16:00:00Z" };
+  const latest = track(searchTasks(filters));
+  assert.equal(calls[0].signal.aborted, true);
+  calls[1].resolve(pageData(1, "QUEUED", 1));
+  await latest;
+  calls[0].resolve(pageData(3, "QUEUED"));
+  await old;
+  assert.equal(workspace.tasks.total, 1);
+  const poll = track(pollTasks());
+  for (const call of calls.slice(1)) {
+    assert.deepEqual(Object.fromEntries(params(call.url)), { page: "1", page_size: "20", status: "QUEUED", ...filters });
+  }
+  calls[2].resolve(pageData(1, "QUEUED", 1));
+  await poll;
+  const clear = track(searchTasks());
+  assert.deepEqual(Object.fromEntries(params(calls[3].url)), { page: "1", page_size: "20", status: "QUEUED" });
+  calls[3].resolve(pageData(1, "QUEUED"));
+  await clear;
+});
+
 test("乱序成功：旧页结果不能覆盖新的筛选结果", async () => {
   delayedFetch();
   const old = track(loadTasks(3));
@@ -319,6 +345,17 @@ test("取消或离开页面后，即使传输未响应 abort，也不能写入�
   await job;
   assert.equal(workspace.tasks, null);
   assert.equal(workspace.taskError, null);
+});
+
+test("任务列表只有多页时才显示跳转框，并以服务端总页数为上限", async () => {
+  workspace.paths = { "/api/v1/tasks": { get: {} } };
+  for (const total of [11, 20, 21]) {
+    globalThis.fetch = async () => Response.json(pageData(1, "ALL", total));
+    await selectTaskStatus("ALL");
+    const html = await renderTasks();
+    if (total <= 20) assert.doesNotMatch(html, /aria-label="任务页码"/);
+    else assert.match(html, /aria-label="任务页码"[^>]*min="1"[^>]*max="2"/);
+  }
 });
 
 test("空列表保留 total_pages=0，页面显示 0 / 0 且两侧分页禁用", async () => {

@@ -23,10 +23,11 @@ uv run --locked python scripts/export_task_contract.py --check
 
 ## HTTP 类型与边界
 
-- TaskCreate 只接 dataset_id、base_model、config；未知字段拒绝，默认模型和 LoRA 参数沿用现有值。
-- TaskListQuery：page=1、page_size=20（上限 100）、可选五状态 status。ALL 不发送 status。Schema 接受查询字符串形式的整数；重复查询参数/头由 M3-03 的 HTTP 解析层额外拒绝，不能称类型已完成此检查。
+- TaskCreate 接受 dataset_id、base_model、config、compute_target 和可选 name，拒绝未知字段。默认模型和 LoRA 参数沿用现有值。
+- TaskRename 必须只传 name，单行字符串去除首尾空白后最多 80 个字符。null 或空白恢复默认编号。仅更新归属范围内的显示名称，TaskExecutionSpec、Worker、产物和推理接口仍按 UUID 关联。
+- TaskListQuery：page=1、page_size=20（上限 100）、可选五状态 status。ALL 不发送 status。新增可选 q（名称或编号子串，最多 80 字符）、created_from（含）、created_before（不含）。时间必须带时区并转换为 UTC，省略时不限制该端。所有条件先于计数和分页生效，详见[任务查询](../api/tasks.md#查询与响应)。Schema 接受查询字符串形式的整数；重复查询参数/头由 M3-03 的 HTTP 解析层额外拒绝，不能称类型已完成此检查。
 - TaskSubmissionHeaders 是提取后的请求头 DTO，不是完整浏览器请求头集合。idempotency_key 可空，别名为 Idempotency-Key，非空必须 UUIDv4；HTTP 层须大小写无关地提取并检查重复头。
-- TaskSummary 强制显式提供所有字段，未知总步数时 current_step=0、total_steps/progress=null；已知时 progress=current_step/total_steps。RUNNING 可进度 1.0，状态须等待产物审计及 DB 提交。FAILED 保留已发生步数。
+- TaskSummary 除可选的 name 外强制显式提供所有字段，未知总步数时 current_step=0、total_steps/progress=null；已知时 progress=current_step/total_steps。RUNNING 可进度 1.0，状态须等待产物审计及 DB 提交。FAILED 保留已发生步数。
 - PENDING/QUEUED 无执行步数和开始/结束时间；RUNNING 有开始而无结束时间；终态有结束时间，COMPLETED 有完整步数/开始时间且无错误。FAILED 必须有 code/message。错误码与消息同时为空或同时非空。
 - 时间输出 UTC/Z；有时区输入归一化输出，数据库的无时区 datetime 对象按 SQLite UTC 解释；外部无时区字符串、数字时间戳拒绝。按创建、开始、结束顺序核对。
 - TaskDetail 额外包含完整 config；不接受 training_config 别名，不暴露路径、归属、claim_token 或 celery_task_id。TaskPage 对页数、数量上限、越界空页做一致性检查，SQL 实现仍须先筛选后分页。
@@ -66,7 +67,7 @@ Settings 新增 default_model_revision（已验收的 7ae557604adf67be50417f59c2
 
 构造 runtime：RuntimeOptions(precision=settings.training_precision, max_steps=settings.training_max_steps, local_files_only=True)。M3-03 TaskService 已消费这些配置并通过仓储创建快照，HTTP 客户端不能覆盖。
 
-M3-02/03 的请求哈希输入固定为 TaskCreate 补默认后的 model_dump(mode="json")：只包含 dataset_id、base_model、完整 config；JSON 使用 sort_keys=True、ensure_ascii=False、separators=(",", ":")、allow_nan=False，UTF-8 后 SHA-256。UUID 用规范字符串，target_modules 保持请求顺序，不推断语义等价。revision/runtime 不加入请求哈希，同键重放必须读取旧快照。M3-02 已在 services/task_records.request_sha256 和仓储中实现规范哈希/唯一索引/重放冲突，03 已接入 HTTP 与 Publisher，只有首次创建尝试发布。
+M3-02/03 的请求哈希输入固定为 TaskCreate 补默认后的 model_dump(mode="json", exclude={"compute_target", "name"})：只包含 dataset_id、base_model、完整 config；JSON 使用 sort_keys=True、ensure_ascii=False、separators=(",", ":")、allow_nan=False，UTF-8 后 SHA-256。UUID 用规范字符串，target_modules 保持请求顺序，不推断语义等价。revision/runtime 不加入请求哈希，同键重放必须读取旧快照并保留最新名称。M3-02 已在 services/task_records.request_sha256 和仓储中实现规范哈希/唯一索引/重放冲突，03 已接入 HTTP 与 Publisher，只有首次创建尝试发布。
 
 ## M3-02 显式迁移清单（已实现）
 
@@ -74,6 +75,7 @@ M3-02/03 的请求哈希输入固定为 TaskCreate 补默认后的 model_dump(mo
 
 | 新列 / 类型 | 空值 / 约束 | 可信来源 |
 | --- | --- | --- |
+| name / String(80) | 可空，旧任务默认为 NULL | 用户创建或改名时输入 |
 | model_revision / String(40) | 非空，完整 revision | 创建时 Settings 快照；旧行须显式映射 |
 | dataset_key / Text | 非空，datasets/{dataset_id}/train.jsonl | 已登记的受控数据集键，并与 ID 核对 |
 | dataset_sha256 / String(64) | 非空，完整 SHA-256 | 数据集元数据快照 |

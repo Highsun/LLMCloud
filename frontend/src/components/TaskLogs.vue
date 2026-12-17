@@ -7,7 +7,7 @@ const following = ref(true);
 const ended = computed(() => ["COMPLETED", "FAILED"].includes(props.taskStatus));
 const emptyText = computed(() => {
   if (props.error) return "日志读取失败，请重试。";
-  if (props.loading) return "正在读取任务日志…";
+  if (props.loading && !props.page) return "正在读取任务日志…";
   if (props.page?.source_state === "ready") return "日志文件已创建，暂无可展示的完整记录。";
   return ended.value ? "任务已结束，未产生可展示的日志。" : "尚未产生日志。";
 });
@@ -29,9 +29,8 @@ watch(() => props.page, async () => {
 });
 </script>
 <template>
-  <div class="task-logs">
+  <div class="task-logs" :aria-busy="loading">
     <ErrorNotice :error="error" />
-    <p v-if="loading" class="field-help" role="status">正在刷新日志尾部…</p>
     <p v-if="page?.truncated" class="notice" role="status">更早的日志已省略，当前显示有限尾部。</p>
     <p v-if="page?.tail_incomplete" class="notice" role="status">日志尾部有未完成行，尚未作为完整记录显示。</p>
     <p v-if="page?.filtered_lines" class="notice" role="status">本次有 {{ page.filtered_lines }} 条源记录被过滤或调整。</p>

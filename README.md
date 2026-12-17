@@ -175,7 +175,7 @@ bash scripts/start_api.sh
 
 从 M0 旧库升级时，启动会提示数据集表迁移。先停止 API/Worker，执行 `uv run --locked python scripts/migrate_datasets.py --check`，报告允许后再执行 `--apply`；应用迁移会自动备份，有历史数据时需按工作日志提供可信文件名映射。本机空旧库已完成升级，无需重复重建。
 
-M3-02 已扩展任务表，旧任务表启动前也需显式升级：先停 API/Worker，运行 `uv run --locked python scripts/migrate_tasks.py --check`，报告 ready 后再 `--apply`，随后复查 `--check`。脚本自动备份；非空旧表须可信映射，不能用默认 revision 或删库解决。本机 0 行旧任务表已备份迁移，其他机器以各自报告为准。用法、列/索引和队友装配见 [任务存储](docs/task-storage.md)。
+M3-02 已扩展任务表，旧任务表启动前也需显式升级：先停 API/Worker，运行 `uv run --locked python scripts/migrate_tasks.py --check`，报告 ready 后再 `--apply`，随后复查 `--check`。脚本自动备份。仅缺任务名称列的旧表直接加列，保留原编号和历史记录。更早的非空旧表须可信映射，不能用默认 revision 或删库解决。本机 0 行旧任务表已备份迁移，其他机器以各自报告为准。用法、列/索引和队友装配见 [任务存储](docs/task-storage.md)。
 
 后端测试：`uv run --locked python -m unittest discover -s tests -v`；测试依赖 httpx 在默认同步的 dev 组中，CPU 环境即可执行。真实 HTTP 冒烟：`uv run --locked python scripts/check_dataset_http.py`，会启动临时 API 并使用临时存储。只读存储检查：`uv run --locked python scripts/check_dataset_storage.py --verify-hash`。
 

@@ -14,6 +14,8 @@ const paths = {
   logout: "M11 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6 M9 12h12 M17 8l4 4-4 4",
   upload: "M12 16V3 M7 8l5-5 5 5 M3 15v5a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-5",
   download: "M12 3v13 M7 11l5 5 5-5 M3 17v4h18v-4",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z M16 16l5 5",
+  calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z M7 3v4 M17 3v4 M3 10h18 M7 14h2 M12 14h2 M7 17h2",
   refresh: "M20 7a9 9 0 1 0 1 9 M20 2v5h-5",
   plus: "M12 5v14 M5 12h14",
   file: "M14 2H5v20h14V7l-5-5Z M14 2v6h5 M8 13h8 M8 17h5",

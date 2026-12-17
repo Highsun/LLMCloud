@@ -9,10 +9,10 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.errors import detail, safe_validation_details, validation_error
 from backend.app.api.task_openapi import (
-    LIST_EXTRA, POST_EXTRA, SUBMISSION_UNAVAILABLE, error_responses, response_headers,
+    LIST_EXTRA, PATCH_EXTRA, POST_EXTRA, SUBMISSION_UNAVAILABLE, error_responses, response_headers,
 )
 from backend.app.models.error_schemas import ApiErrorCode
-from backend.app.models.task_schemas import TaskCreate, TaskDetail, TaskListQuery, TaskPage, TaskSubmissionHeaders
+from backend.app.models.task_schemas import TaskCreate, TaskDetail, TaskListQuery, TaskPage, TaskRename, TaskSubmissionHeaders
 from backend.app.services.errors import DatasetServiceError
 from backend.app.services.tasks import TaskService
 
@@ -120,10 +120,21 @@ async def create_task(request: Request, response: Response, service: Service) ->
 
 
 @router.get("", response_model=TaskPage, operation_id="list_tasks",
-    summary="Filter tasks by status before stable pagination", openapi_extra=LIST_EXTRA,
+    summary="Filter tasks by status, name or UUID, and creation time before pagination", openapi_extra=LIST_EXTRA,
     responses={200: response_headers(), **error_responses({422: "VALIDATION_ERROR", 500: "INTERNAL_ERROR", 503: "DATABASE_UNAVAILABLE"})})
 async def list_tasks(request: Request, service: Service) -> TaskPage:
     return await run_in_threadpool(service.list, parse_query(request, TaskListQuery))
+
+
+@router.patch("/{task_id}", response_model=TaskDetail, response_model_exclude_unset=True, operation_id="rename_task",
+    summary="Set or clear a training task display name", openapi_extra=PATCH_EXTRA,
+    responses={200: response_headers(), **error_responses({400: "HTTP_ERROR", 404: "TASK_NOT_FOUND",
+        413: "REQUEST_TOO_LARGE", 415: "UNSUPPORTED_MEDIA_TYPE", 422: "VALIDATION_ERROR",
+        500: "INTERNAL_ERROR", 503: "DATABASE_UNAVAILABLE"})})
+async def rename_task(task_id: UUID4, request: Request, service: Service) -> TaskDetail:
+    parse_query(request)
+    body = await parse_json_body(request, TaskRename)
+    return await run_in_threadpool(service.rename, task_id, body.name)
 
 
 @router.get("/{task_id}", response_model=TaskDetail, response_model_exclude_unset=True, operation_id="get_task",

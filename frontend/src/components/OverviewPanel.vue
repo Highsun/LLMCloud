@@ -1,15 +1,17 @@
 <script setup>
 import { computed } from "vue";
 import { formatDate, supports, taskStates, workspace } from "../workspace";
+import TaskLabel from "./TaskLabel.vue";
 import AppIcon from "./AppIcon.vue";
 import EmptyState from "./EmptyState.vue";
 
 const recent = computed(() => workspace.tasks?.items.slice(0, 5) || []);
-const hasTaskFilter = computed(() => workspace.taskStatus !== "ALL" || workspace.taskPage !== 1);
+const hasTaskSearch = computed(() => Object.keys(workspace.taskSearch).length > 0);
+const hasTaskFilter = computed(() => workspace.taskStatus !== "ALL" || workspace.taskPage !== 1 || hasTaskSearch.value);
 const modelName = computed(() => workspace.models[0]?.id?.split("/").at(-1) || "");
 const summaries = computed(() => [
   { label: "数据集", value: workspace.datasets?.total ?? "—", icon: "data" },
-  { label: "训练任务", value: workspace.tasks && workspace.taskStatus === "ALL" ? workspace.tasks.total : "—", icon: "activity" },
+  { label: "训练任务", value: workspace.tasks && workspace.taskStatus === "ALL" && !hasTaskSearch.value ? workspace.tasks.total : "—", icon: "activity" },
   { label: "基础模型", value: workspace.models.length || "—", icon: "layers", note: modelName.value },
   { label: "调度策略", value: "单 GPU 串行", icon: "chip" },
 ]);
@@ -52,14 +54,13 @@ const services = computed(() => [
           <tbody>
             <tr v-for="task in recent" :key="task.id">
               <td>
-                <strong class="mono">{{ task.id.slice(0, 8) }}</strong>
-                <small>{{ task.base_model?.split("/").at(-1) || "—" }}</small>
+                <TaskLabel :task="task" />
                 <small class="activity-mobile-time">{{ formatDate(task.created_at) }}</small>
               </td>
               <td><span class="badge" :class="taskStates[task.status]?.tone || 'neutral'">{{ taskStates[task.status]?.label || task.status }}</span></td>
               <td>
                 <div v-if="task.total_steps > 0 && Number.isFinite(task.progress)" class="activity-progress">
-                  <progress :value="task.progress" max="1" :aria-label="`任务 ${task.id.slice(0, 8)} 的训练进度`" />
+                  <progress :value="task.progress" max="1" :aria-label="`任务 ${task.name || task.id.slice(0, 8)} 的训练进度`" />
                   <span>{{ Math.round(task.progress * 100) }}%</span>
                 </div>
                 <span v-else class="muted">—</span>
